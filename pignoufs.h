@@ -48,8 +48,11 @@ typedef struct {
 } pignoufs_bloc_t;
 
 // Fonctions de gestion du système de fichiers
-void mkfs(const char *filename, int nb_inodes, int nb_blocs);
+void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs);
 void afficher_superbloc(const char *filename);
 void lire_superbloc(const char *filename, pignoufs_superbloc_t *superbloc);
+void pignoufs_ls(const char *filename, const char *target_file);
+void pignoufs_cp(const char *fsname, const char *src, const char *dest);
+
 
 #endif // PIGNOUFS_H
