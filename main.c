@@ -26,8 +26,18 @@ int main(int argc, char *argv[]) {
         const char *target_file = (argc > 3) ? argv[3] : NULL;
         pignoufs_ls(filename, target_file);
     }
+    else if (strcmp(commande, "afficher_superbloc") == 0) {
+        afficher_superbloc(filename);
+    }
     else if (strcmp(commande, "cp") == 0 && argc == 5) {
         pignoufs_cp(argv[2], argv[3], argv[4]);
+    }
+    else if (strcmp(commande, "df") == 0){
+        pignoufs_df(filename);
+    }
+    else if (strcmp(commande, "rm") == 0){
+        const char *target_file = (argc > 3) ? argv[3] : NULL;
+        pignoufs_rm(filename, target_file);
     }
     else {
         printf("Commande inconnue.\n");

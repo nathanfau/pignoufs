@@ -53,6 +53,8 @@ void afficher_superbloc(const char *filename);
 void lire_superbloc(const char *filename, pignoufs_superbloc_t *superbloc);
 void pignoufs_ls(const char *filename, const char *target_file);
 void pignoufs_cp(const char *fsname, const char *src, const char *dest);
+void pignoufs_df(const char *fsname);
+void pignoufs_rm(const char *fsname, const char *dest);
 
 
 #endif // PIGNOUFS_H

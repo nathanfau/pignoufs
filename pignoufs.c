@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 
 // MKFS
-void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs) {
+void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs_a) {
     int fd = open(filename, O_CREAT | O_RDWR, 0666);
     if (fd == -1) {
         perror("Erreur lors de la création du conteneur");
@@ -19,9 +19,9 @@ void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs) {
     pignoufs_superbloc_t superbloc;
     memset(&superbloc, 0, sizeof(superbloc));
     strcpy(superbloc.magic, "pignoufs");
-    superbloc.nb_b = nb_blocs;
     superbloc.nb_i = nb_inodes;
-    superbloc.nb_a = nb_blocs - 1 - (nb_inodes / (BLOCK_SIZE / sizeof(pignoufs_inode_t)));
+    superbloc.nb_a = nb_blocs_a ;
+    superbloc.nb_b = nb_blocs_a + 1 + nb_inodes;
     superbloc.nb_l = superbloc.nb_a;
     superbloc.nb_f = 0;
 
@@ -117,8 +117,8 @@ void pignoufs_ls(const char *filename, const char *target_file) {
             found = 1;
 
             // AFFICHAGE DES INFOS DU FICHIER
-            printf("📄 Fichier : %s\n", inode.nom);
-            printf("   Taille : %d octets\n", inode.taille);
+            printf("Fichier : %s\n", inode.nom);
+            printf("Taille : %d octets\n", inode.taille);
             
             // AFFICHAGE DATE (pas compris)
             char date_buf[32];
@@ -136,7 +136,27 @@ void pignoufs_ls(const char *filename, const char *target_file) {
     close(fd);
 }
 
-// COMMANDE 3 = CP
+// COMMANDE 3 = DF
+
+void pignoufs_df(const char *fsname) {
+    int fd = open(fsname, O_RDONLY);
+    if (fd == -1) {
+        perror("Erreur lors de l'ouverture du conteneur");
+        return;
+    }
+
+    //JE CONSTRUIT LES 2 STRUCT QUE JE VAIS LIRE
+    pignoufs_superbloc_t superbloc;
+    read(fd, &superbloc, sizeof(superbloc));
+
+
+    printf("%d blocs libres (%d io libres)\n", superbloc.nb_l, superbloc.nb_l * 4);
+
+    close(fd);
+}
+
+
+// COMMANDE 4 = CP
 void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
 
     FILE *fsrc = fopen(src, "rb");
@@ -202,7 +222,6 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
     strncpy(inode.nom, dest + 2, MAX_FILENAME - 1);
 
     // ECRITURE
-    int written = 0;
     for (int i = 0; i < nb_blocs; i++) {
         int bloc_index = -1;
         //ON PARCOUT LES BLOCS A LA RECHERCHE DE PLACE
@@ -234,9 +253,6 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
         // ON LIT + ECRIT DATA_SIZE BITS DANS LE BLOC CREE JUSTE AVANT
         size_t n = fread(bloc.data, 1, DATA_SIZE, fsrc);
 
-        // ON INCREMENTE NOTRE COMPTEUR DE BITS ECRITS
-        written += n;
-
         // ON ECRIT LE BLOC DANS NOTRE CONTENEUR
         write(fd, &bloc, sizeof(bloc));
 
@@ -259,8 +275,81 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
     lseek(fd, 0, SEEK_SET);
     write(fd, &superbloc, sizeof(superbloc));
 
-    printf("✅ Fichier '%s' copié sous le nom '%s' dans le conteneur.\n", src, dest);
+    printf("Fichier '%s' copié sous le nom '%s' dans le conteneur.\n", src, dest+2);
 
     close(fd);
     fclose(fsrc);
+}
+
+// COMMANDE 5 = RM
+
+void pignoufs_rm(const char *fsname, const char *target_file) {
+
+    int fd = open(fsname, O_RDWR);
+    if (fd == -1) {
+        perror("Erreur lors de l'ouverture du conteneur");
+        return;
+    }
+
+    pignoufs_superbloc_t superbloc;
+    read(fd, &superbloc, sizeof(superbloc));
+
+    pignoufs_bitmap_t bitmap;
+    read(fd, &bitmap, sizeof(bitmap));
+
+    // DEPLACE LA TETE DE LECTURE LA OU SONT RANGES LES INODES
+    lseek(fd, sizeof(superbloc) + sizeof(bitmap), SEEK_SET);
+
+    pignoufs_inode_t inode;
+    int inode_index = -1;
+
+    // ON CHERCHE L'INODE QUI A POUR NOM "target_file" ET ON NOTE SON INDEX
+    for (int i = 0; i < superbloc.nb_i; i++) {
+        read(fd, &inode, sizeof(inode));
+        if ((inode.flags & 1) && strcmp(inode.nom, target_file) == 0) {
+            inode_index = i;
+            break;
+        }
+    }
+
+    if (inode_index == -1) {
+        fprintf(stderr, "Fichier '%s' non trouvé.\n", target_file);
+        close(fd);
+        return;
+    }
+
+    // ON VIDE LES BLOCS UTILISES (on sait où ils sont avec l'attribut inode.blocs[i] voir struct)
+    int nb_blocs = (inode.taille + DATA_SIZE - 1) / DATA_SIZE;
+    for (int i = 0; i < nb_blocs; i++) {
+        int b = inode.blocs[i];
+        if (b >= 0) {
+            int byte = b / 8;
+            int bit = b % 8;
+            // ON MET A JOUR LE BITMAP
+            bitmap.bits[byte] |= (1 << bit);
+        }
+    }
+
+    // ON MET A JOUR L'INODE
+    memset(&inode, 0, sizeof(inode));
+
+    // ON ECRIT PAR DESSUS L4ANCIENNE
+    off_t inode_offset = sizeof(superbloc) + sizeof(bitmap) + inode_index * sizeof(inode);
+    lseek(fd, inode_offset, SEEK_SET);
+    write(fd, &inode, sizeof(inode));
+
+    // ON MET A JOUR LE SUPERBLOC
+    superbloc.nb_f--;
+    superbloc.nb_l += nb_blocs;
+
+    // ON ECRUIT PAR DESSUS LE SUPERBLOC ET LE BITMAP
+    lseek(fd, 0, SEEK_SET);
+    write(fd, &superbloc, sizeof(superbloc));
+
+    lseek(fd, sizeof(superbloc), SEEK_SET);
+    write(fd, &bitmap, sizeof(bitmap));
+
+    printf("Fichier '%s' supprimé avec succès.\n", target_file);
+
+    close(fd);
 }
