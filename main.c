@@ -20,6 +20,7 @@ int main(int argc, char *argv[]) {
         int nb_inodes = atoi(argv[3]);
         int nb_blocs = atoi(argv[4]);
         pignoufs_mkfs(filename, nb_inodes, nb_blocs);
+        afficher_superbloc(filename);
     }
     else if (strcmp(commande, "ls") == 0) {
         const char *target_file = (argc > 3) ? argv[3] : NULL;
