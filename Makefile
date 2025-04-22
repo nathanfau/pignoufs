@@ -1,23 +1,27 @@
 TARGET = pignoufs
+CC = gcc
 CCFLAGS = -g -Wall -Wextra -std=gnu11
 
-all : $(TARGET).o
-	gcc -o $(TARGET) main.c $(TARGET).c
-	@echo "on peut maintenant faire:"
-	@echo "-mkfs"
-	@echo "-ls"
-	@echo "-cp"
-	@echo "-df"
-	@echo "-rm"
-	@echo "-make clean"
-	@echo "-make exemple (fourni un exemple de compilation)"
+OBJS = main.o $(TARGET).o sha1.o
 
-clean : 
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(CC) $(CCFLAGS) -o $@ $^
+
+%.o: %.c
+	$(CC) $(CCFLAGS) -c $<
+
+clean:
 	@echo "supprime tout ce qui n'est pas du code ou utile pour celui-ci (dont le conteneur)"
-	rm -rf *.o
-	rm -rf *.fs
+	rm -rf *.o *.fs $(TARGET) test_sha1
 
-exemple : $(TARGET).o
+sha1:
+	rm -rf test_sha1
+	$(CC) -o test_sha1 test_sha1.c sha1.c
+	./test_sha1
+
+exemple: $(TARGET)
 	./pignoufs mkfs conteneur.fs 20 100
 	@echo " "
 	./pignoufs cp conteneur.fs test_pignoufs.txt //fichier_test
@@ -26,6 +30,8 @@ exemple : $(TARGET).o
 	@echo " "
 	./pignoufs df conteneur.fs
 	@echo " "
-	./pignoufs rm conteneur.fs fichier_test
+	./pignoufs afficher_superbloc conteneur.fs
+	@echo " "
+	./pignoufs rm conteneur.fs //fichier_test
 	@echo " "
 	./pignoufs ls conteneur.fs

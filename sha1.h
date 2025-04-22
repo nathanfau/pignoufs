@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "pignoufs.h"
+
 // Taille du hachage SHA-1 en octets
 #define SHA1_HASH_SIZE 20
 
@@ -17,9 +19,9 @@ void sha1_transform(uint32_t state[5], const uint8_t buffer[SHA1_BLOCK_SIZE]);
 void sha1(const uint8_t *data, size_t len, uint8_t hash[SHA1_HASH_SIZE]);
 
 // Prototype de la fonction de calcul du SHA-1 pour un bloc de données
-void calculer_sha1_bloc(pignoufs_bloc_t *bloc);
+void calculer_sha1_bloc(pignoufs_bloc *bloc);
 
 // Prototype de la fonction de vérification du SHA-1 pour un bloc de données
-int verifier_sha1_bloc(const pignoufs_bloc_t *bloc);
+int verifier_sha1_bloc(const pignoufs_bloc *bloc);
 
 #endif // SHA1_H

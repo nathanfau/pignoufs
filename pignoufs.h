@@ -19,13 +19,13 @@ typedef struct {
     int32_t nb_l;          // Nombre de blocs libres
     int32_t nb_f;          // Nombre de fichiers existants
     char zero[3972];       // Remplissage pour alignement
-} pignoufs_superbloc_t;
+} pignoufs_superbloc;
 
 // Définition du Bitmap des blocs libres
 typedef struct {
-    uint8_t bits[4000];     // Chaque bit représente un bloc (1 = libre, 0 = occupé)
+    uint8_t octets[4000];     // Chaque bit représente un bloc (1 = libre, 0 = occupé)
     char unused[96];        // Alignement
-} pignoufs_bitmap_t;
+} pignoufs_bitmap;
 
 // Définition de l'Inode (métadonnées d'un fichier)
 typedef struct {
@@ -37,20 +37,20 @@ typedef struct {
     int32_t blocs[INODE_BLOCKS]; // Liste des blocs où sont stockées les données du fichier
     int32_t bloc_double;     // Bloc d’indirection double (si fichier trop gros)
     char extension[120];     // Extensions possibles
-} pignoufs_inode_t;
+} pignoufs_inode;
 
 // Définition d'un bloc de données
 typedef struct {
-    char data[DATA_SIZE];   // Données du fichier (4000 octets)
-    char sha1[20];         // Empreinte SHA1 pour intégrité
+    uint8_t data[DATA_SIZE];   // Données du fichier (4000 octets)
+    uint8_t sha1[20];         // Empreinte SHA1 pour intégrité
     int32_t type;          // Type de bloc (données, inode, bitmap, etc.)
     char unused[72];       // Alignement
-} pignoufs_bloc_t;
+} pignoufs_bloc;
 
 // Fonctions de gestion du système de fichiers
 void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs);
 void afficher_superbloc(const char *filename);
-void lire_superbloc(const char *filename, pignoufs_superbloc_t *superbloc);
+void lire_superbloc(const char *filename, pignoufs_superbloc *superbloc);
 void pignoufs_ls(const char *filename, const char *target_file);
 void pignoufs_cp(const char *fsname, const char *src, const char *dest);
 void pignoufs_df(const char *fsname);
