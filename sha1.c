@@ -95,14 +95,6 @@ int verifier_sha1_bloc(const pignoufs_bloc *bloc) {
     uint8_t temp[SHA1_HASH_SIZE];
     sha1(bloc->data, DATA_SIZE, temp);
 
-    printf("SHA1 RECONSTRUIT : ");
-    for (int i = 0; i < SHA1_HASH_SIZE; i++) printf("%02x", temp[i]);
-    printf("\n");
-
-    printf("SHA1 STOCKÉ     : ");
-    for (int i = 0; i < SHA1_HASH_SIZE; i++) printf("%02x", bloc->sha1[i]);
-    printf("\n");
-
     for (int i = 0; i < SHA1_HASH_SIZE; i++) {
         if (bloc->sha1[i] != temp[i]) {
             return 0;

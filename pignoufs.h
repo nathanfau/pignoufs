@@ -35,7 +35,7 @@ typedef struct {
     int32_t date_modif;      // Date de modification
     char nom[MAX_FILENAME];  // Nom du fichier (max 255 caractères)
     int32_t blocs[INODE_BLOCKS]; // Liste des blocs où sont stockées les données du fichier
-    int32_t bloc_double;     // Bloc d’indirection double (si fichier trop gros)
+    int32_t bloc_indir;     // Bloc d’indirection simple ou double (si fichier trop gros)
     char extension[120];     // Extensions possibles
 } pignoufs_inode;
 
@@ -51,6 +51,8 @@ typedef struct {
 void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs);
 void afficher_superbloc(const char *filename);
 void lire_superbloc(const char *filename, pignoufs_superbloc *superbloc);
+void ecrire_bloc(int fd, pignoufs_superbloc superbloc, int bloc_index, const pignoufs_bloc *bloc);
+int trouver_bloc_libre(pignoufs_bitmap *bitmap, int nb_blocs_allouables);
 void pignoufs_ls(const char *filename, const char *target_file);
 void pignoufs_cp(const char *fsname, const char *src, const char *dest);
 void pignoufs_df(const char *fsname);

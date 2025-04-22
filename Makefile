@@ -14,17 +14,26 @@ $(TARGET): $(OBJS)
 
 clean:
 	@echo "supprime tout ce qui n'est pas du code ou utile pour celui-ci (dont le conteneur)"
-	rm -rf *.o *.fs $(TARGET) test_sha1
+	rm -rf *.o *.fs $(TARGET) test_sha1 fichier_indirection_*.bin
 
 sha1:
 	rm -rf test_sha1
 	$(CC) -o test_sha1 test_sha1.c sha1.c
 	./test_sha1
 
-exemple: $(TARGET)
-	./pignoufs mkfs conteneur.fs 20 100
+# Génère les fichiers de test lourds
+fichier_indirection_simple.bin:
+	dd if=/dev/urandom of=$@ bs=1M count=4
+
+fichier_indirection_double.bin:
+	dd if=/dev/urandom of=$@ bs=1M count=8
+
+exemple: $(TARGET) fichier_indirection_simple.bin fichier_indirection_double.bin
+	./pignoufs mkfs conteneur.fs 20 4000
 	@echo " "
-	./pignoufs cp conteneur.fs test_pignoufs.txt //fichier_test
+	./pignoufs cp conteneur.fs fichier_indirection_simple.bin //test_simple
+	@echo " "
+	./pignoufs cp conteneur.fs fichier_indirection_double.bin //test_double
 	@echo " "
 	./pignoufs ls conteneur.fs
 	@echo " "
@@ -35,3 +44,4 @@ exemple: $(TARGET)
 	./pignoufs rm conteneur.fs //fichier_test
 	@echo " "
 	./pignoufs ls conteneur.fs
+	@echo "\nPENSER A MAKE CLEAN (surtout avant de push) CAR LES FICHIER CREES POUR LE TEST SONT UN PEU LOURDS"
