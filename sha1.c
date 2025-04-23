@@ -1,6 +1,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <unistd.h>
+#include <sys/types.h>
 #include "sha1.h"
 
 #define ROTL(x, n) (((x) << (n)) | ((x) >> (32 - (n))))
@@ -100,5 +102,78 @@ int verifier_sha1_bloc(const pignoufs_bloc *bloc) {
             return 0;
         }
     }
+    return 1;
+}
+
+int verif_sha1_inode(int fd, pignoufs_superbloc superbloc, const pignoufs_inode *inode) {
+    // 🔹 1. Blocs directs
+    for (int j = 0; j < INODE_BLOCKS && inode->blocs[j] != 0; j++) {
+        pignoufs_bloc bloc;
+        off_t offset = sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap) +
+                       superbloc.nb_i * sizeof(pignoufs_inode) +
+                       inode->blocs[j] * sizeof(pignoufs_bloc);
+        lseek(fd, offset, SEEK_SET);
+        read(fd, &bloc, sizeof(bloc));
+
+        if (!verifier_sha1_bloc(&bloc)) {
+            fprintf(stderr, "Bloc direct %d invalide (SHA1 non conforme)\n", j);
+            return 0;
+        }
+    }
+
+    // 🔹 2. Indirection simple ou double
+    if (inode->bloc_indir != 0) {
+        int32_t table[1024];
+        off_t indir_offset = sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap) +
+                             superbloc.nb_i * sizeof(pignoufs_inode) +
+                             inode->bloc_indir * sizeof(pignoufs_bloc);
+        lseek(fd, indir_offset, SEEK_SET);
+        read(fd, table, sizeof(table));
+
+        for (int i = 0; i < 1024; i++) {
+            if (table[i] == 0)
+                break;
+
+            // tentative lecture directe
+            off_t direct_offset = sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap) +
+                                  superbloc.nb_i * sizeof(pignoufs_inode) +
+                                  table[i] * sizeof(pignoufs_bloc);
+            lseek(fd, direct_offset, SEEK_SET);
+            pignoufs_bloc bloc_test;
+            read(fd, &bloc_test, sizeof(bloc_test));
+
+            // Si type != 5 ou 6 → on suppose une table indirecte (double indirection)
+            if (bloc_test.type != 5 && bloc_test.type != 6) {
+                int32_t sous_table[1024];
+                lseek(fd, direct_offset, SEEK_SET);
+                read(fd, sous_table, sizeof(sous_table));
+
+                for (int j = 0; j < 1024; j++) {
+                    if (sous_table[j] == 0)
+                        break;
+
+                    off_t final_offset = sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap) +
+                                         superbloc.nb_i * sizeof(pignoufs_inode) +
+                                         sous_table[j] * sizeof(pignoufs_bloc);
+                    lseek(fd, final_offset, SEEK_SET);
+                    pignoufs_bloc bloc_final;
+                    read(fd, &bloc_final, sizeof(bloc_final));
+
+                    if (!verifier_sha1_bloc(&bloc_final)) {
+                        fprintf(stderr, "Bloc indirect double %d/%d invalide (SHA1)\n", i, j);
+                        return 0;
+                    }
+                }
+
+            } else {
+                // simple indirection
+                if (!verifier_sha1_bloc(&bloc_test)) {
+                    fprintf(stderr, "Bloc indirect simple %d invalide (SHA1)\n", i);
+                    return 0;
+                }
+            }
+        }
+    }
+
     return 1;
 }

@@ -5,8 +5,6 @@
 
 #define BLOCK_SIZE 4096      // Taille d'un bloc (4Ko)
 #define DATA_SIZE 4000       // Taille réelle des données dans un bloc
-#define MAX_INODES 100       // Nombre maximum d'inodes
-#define MAX_BLOCKS 10000     // Nombre total de blocs dans le système
 #define MAX_FILENAME 255     // Taille max du nom de fichier
 #define INODE_BLOCKS 900     // Nombre d'adresses de blocs directes dans une inode
 
@@ -53,8 +51,9 @@ void afficher_superbloc(const char *filename);
 void lire_superbloc(const char *filename, pignoufs_superbloc *superbloc);
 void ecrire_bloc(int fd, pignoufs_superbloc superbloc, int bloc_index, const pignoufs_bloc *bloc);
 int trouver_bloc_libre(pignoufs_bitmap *bitmap, int nb_blocs_allouables);
+int trouver_inode_par_nom(int fd, pignoufs_superbloc superbloc, const char *nom);
 void pignoufs_ls(const char *filename, const char *target_file);
-void pignoufs_cp(const char *fsname, const char *src, const char *dest);
+void pignoufs_cp(const char *fsname, const char *dest, const char *src);
 void pignoufs_df(const char *fsname);
 void pignoufs_rm(const char *fsname, const char *dest);
 
