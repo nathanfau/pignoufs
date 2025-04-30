@@ -2,497 +2,679 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
-#include <time.h>
+#include <sys/mman.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "pignoufs.h"
 #include "sha1.h"
-#include <sys/stat.h>
+#include <sys/file.h>
+#include <time.h>
+#include <signal.h>
 
-// MKFS
+int pignoufs_open_fs(pignoufs_fs *fs, const char *filename) {
+    fs->fd = open(filename, O_RDWR);
+    if (fs->fd == -1) {
+        perror("Erreur ouverture fichier");
+        return -1;
+    }
+
+    struct stat st;
+    if (fstat(fs->fd, &st) == -1) {
+        perror("Erreur fstat");
+        close(fs->fd);
+        return -1;
+    }
+    fs->size = st.st_size;
+
+    fs->data = mmap(NULL, fs->size, PROT_READ | PROT_WRITE, MAP_SHARED, fs->fd, 0);
+    if (fs->data == MAP_FAILED) {
+        perror("Erreur mmap");
+        close(fs->fd);
+        return -1;
+    }
+
+    return 0;
+}
+
+void pignoufs_close_fs(pignoufs_fs *fs) {
+    if (fs->data != MAP_FAILED) {
+        msync(fs->data, fs->size, MS_SYNC);
+        munmap(fs->data, fs->size);
+    }
+    if (fs->fd != -1) {
+        close(fs->fd);
+    }
+}
+
+// UTILE PARTOUT
+int trouver_bloc_libre(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc) {
+    for (int j = 0; j < superbloc->nb_a; j++) {
+        int byte = j / 8;
+        int bloc_idx = byte / BLOCK_SIZE;
+        int offset = byte % BLOCK_SIZE;
+
+        if (bitmap_blocs[bloc_idx]->data[offset] & (1 << (j % 8))) {
+            bitmap_blocs[bloc_idx]->data[offset] &= ~(1 << (j % 8));
+            superbloc->nb_l--;
+            return j; 
+        }
+    }
+    return -1; // pas trouvé
+}
+
+// POUR RM
+void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, pignoufs_fs *fs, int bloc_a_liberer) {
+    if (bloc_a_liberer == -1) {
+        return;
+    }
+
+    // ON S'OCCUPE D'ABORD DU BITMAP
+    int byte = bloc_a_liberer / 8;
+    int bit = bloc_a_liberer % 8;
+
+    int bloc_bitmap = byte / DATA_SIZE;
+    int offset_bitmap = byte % DATA_SIZE;
+
+    bitmap_blocs[bloc_bitmap]->data[offset_bitmap] |= (1 << bit);
+
+    // NETTOYAGE DU BLOC MAINTENANT
+    pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs->data + bloc_a_liberer * BLOCK_SIZE);
+    memset(bloc, 0, sizeof(pignoufs_bloc));
+
+    // MAJ SHA
+    calculer_sha1_bloc(bloc);
+
+    // MAJ SUPERBLOCMise à jour du nombre de blocs libresMise à jour du nombre de blocs libres
+    superbloc->nb_l++;
+}
+
+// MKFS -- CREE LE CONTENEUR ET L'INITIALISE
 void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs_a) {
-    int fd = open(filename, O_CREAT | O_RDWR, 0666);
+    int fd = open(filename, O_CREAT | O_RDWR | O_TRUNC, 0666);
     if (fd == -1) {
-        perror("Erreur lors de la création du conteneur");
+        perror("Erreur création fichier");
         exit(EXIT_FAILURE);
     }
 
-    // SUPERBLOC, TOUT EST INITIALISE AVEC LES VALEURS DE BASES SAUF nb_a CAR ON PREND EN COMPTE LE SUPERBLOC
+    // CALCULE LE NOMRBE DE BLOCS TOTAL (peut y avoir des porblemes avec le nombre de bitmap pour certaines valeurs a cause des arronids, on fait les aveugles)
+    int nb_blocs_total = 1 + nb_inodes + nb_blocs_a; // superbloc + inodes + donnees
+    int nb_blocs_bitmap = (nb_blocs_total + 31999) / 32000;
+    nb_blocs_total += nb_blocs_bitmap;
+    off_t taille_fichier = nb_blocs_total * BLOCK_SIZE;
+
+    if (ftruncate(fd, taille_fichier) == -1) {
+        perror("Erreur ftruncate");
+        close(fd);
+        exit(EXIT_FAILURE);
+    }
+
+    void *data = mmap(NULL, taille_fichier, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (data == MAP_FAILED) {
+        perror("Erreur mmap");
+        close(fd);
+        exit(EXIT_FAILURE);
+    }
+
+    // CREATION SUPERBLOC
     pignoufs_superbloc superbloc;
     memset(&superbloc, 0, sizeof(superbloc));
     strcpy(superbloc.magic, "pignoufs");
     superbloc.nb_i = nb_inodes;
-    superbloc.nb_a = nb_blocs_a ;
-    superbloc.nb_b = nb_blocs_a + 1 + nb_inodes;
-    superbloc.nb_l = superbloc.nb_a;
+    superbloc.nb_a = nb_blocs_a;
+    superbloc.nb_b = nb_blocs_total;
+    superbloc.nb_l = nb_blocs_a;
     superbloc.nb_f = 0;
+    superbloc.type = TYPE_SUPERBLOC;
 
-    write(fd, &superbloc, sizeof(superbloc));
+    memcpy(data, &superbloc, sizeof(superbloc));
 
-    // BITMAP, ON MET CERTAINS BLOCS EN OCCUPE = 0 (le superbloc, le bitmap et les inodes)
-    pignoufs_bitmap bitmap;
-    memset(&bitmap, 0xFF, sizeof(bitmap));
-    int blocs_reserves = 1 + 1 + nb_inodes;
-    if ((nb_inodes * sizeof(pignoufs_inode)) % BLOCK_SIZE != 0)
-        blocs_reserves += 1; // Si ça déborde un bloc
-
-    for (int i = 0; i < blocs_reserves; i++) {
-        int byte = i / 8;
-        int bit = i % 8;
-        bitmap.octets[byte] &= ~(1 << bit); // Marque le bloc comme occupé
-    }
-
-    write(fd, &bitmap, sizeof(bitmap));
-
-    // INODES
-    pignoufs_inode inode;
-    memset(&inode, 0, sizeof(inode));
-    for (int i = 0; i < nb_inodes; i++) {
-        write(fd, &inode, sizeof(inode));
-    }
-
-    // BLOCS
+    // CREATION BLOCS DONNEES
     pignoufs_bloc bloc;
     memset(&bloc, 0, sizeof(bloc));
-    for (int i = 0; i < superbloc.nb_a; i++) {
-        write(fd, &bloc, sizeof(bloc));
+
+    // ON POINTE APRES LE SUPERBLOC
+    char *p = (char *)data + BLOCK_SIZE;
+
+    // CREATIONS DES BITMAP
+    for (int i = 0; i < nb_blocs_bitmap; i++) {
+        bloc.type = TYPE_BITMAP;
+        memset(bloc.data, 0xFF, sizeof(bloc.data));
+        memcpy(p + i * BLOCK_SIZE, &bloc, sizeof(bloc));
     }
 
+    // CREATION DES INODES
+    for (int i = 0; i < nb_inodes; i++) {
+        bloc.type = TYPE_INODE;
+        memset(bloc.data, 0, sizeof(bloc.data));
+        memcpy(p + (nb_blocs_bitmap + i) * BLOCK_SIZE, &bloc, sizeof(bloc));
+    }
+
+    // CREATION DES BLOCS DE DONNEES
+    for (int i = 0; i < nb_blocs_a; i++) {
+        bloc.type = TYPE_DONNEE;
+        memset(bloc.data, 0, sizeof(bloc.data));
+        memcpy(p + (nb_blocs_bitmap + nb_inodes + i) * BLOCK_SIZE, &bloc, sizeof(bloc));
+    }
+
+    // ON MET A JOUR LE (ou les) BITMAP POUR REPRESENTER LES BLOCS OCCUPES
+    uint8_t *bitmap_bits = (uint8_t *)(p);
+    int blocs_reserves = 1 + nb_blocs_bitmap + nb_inodes;
+
+    for (int i = 0; i < blocs_reserves; i++) {
+        int byte_index = i / 8;
+        int bit_index = i % 8;
+        bitmap_bits[byte_index] &= ~(1 << bit_index);
+    }
+
+    // CORRECTION DU DERNIER BITMAP POUR PRENDRE EN COMPTE LA TAILLE REELLE DE MON FS (vourrage de 0 a la fin)
+
+    uint8_t *last_bitmap_bits = (uint8_t *)(p + (nb_blocs_bitmap - 1) * BLOCK_SIZE);
+
+    // BOURRAGE DU BITMAP SI nb_b PAS MULTIPLE DE 32000
+    if (nb_blocs_total % 32000 != 0) {
+        int bits_a_remplir = 32000 - (nb_blocs_total % 32000);
+        int start_bit = nb_blocs_total;
+
+        for (int i = 0; i < bits_a_remplir; i++) {
+            int bit_position = start_bit + i;
+            int byte_index = bit_position / 8;
+            int bit_index = bit_position % 8;
+            last_bitmap_bits[byte_index] &= ~(1 << bit_index);
+        }
+    }
+
+    // JE CALCULE DE SHA1 DE TOUT LE MONDE
+    calculer_sha1_superbloc(&superbloc);
+
+    for (int i = 1; i < nb_blocs_total; i++) {
+        pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)data + i * BLOCK_SIZE);
+        calculer_sha1_bloc(bloc);
+    }
+
+    msync(data, taille_fichier, MS_SYNC);
+
+    munmap(data, taille_fichier);
     close(fd);
+
     printf("Système de fichiers initialisé : %s\n", filename);
 }
 
-// AFFICHAGE
+// COMME SON NOM L'INDIQUE
 void afficher_superbloc(const char *filename) {
-    pignoufs_superbloc superbloc;
-    lire_superbloc(filename, &superbloc);
+    pignoufs_fs fs;
+    if (pignoufs_open_fs(&fs, filename) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur dans afficher_superbloc\n");
+        return;
+    }
+
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs.data;
 
     printf("=== SUPERBLOC ===\n");
-    printf("Magic number : %s\n", superbloc.magic);
-    printf("Nombre total de blocs : %d\n", superbloc.nb_b);
-    printf("Nombre total d'inodes : %d\n", superbloc.nb_i);
-    printf("Nombre de blocs allouables : %d\n", superbloc.nb_a);
-    printf("Nombre de blocs libres : %d\n", superbloc.nb_l);
-    printf("Nombre de fichiers : %d\n", superbloc.nb_f);
+    printf("Magic number : %s\n", superbloc->magic);
+    printf("Nombre total de blocs : %d\n", superbloc->nb_b);
+    printf("Nombre total d'inodes : %d\n", superbloc->nb_i);
+    printf("Nombre de blocs allouables : %d\n", superbloc->nb_a);
+    printf("Nombre de blocs libres : %d\n", superbloc->nb_l);
+    printf("Nombre de fichiers : %d\n", superbloc->nb_f);
+
+    pignoufs_close_fs(&fs);
 }
 
-// LECTURE (peut etre qu'on peut juste utiliser read dans la fonction d'affichage ?????)
-void lire_superbloc(const char *filename, pignoufs_superbloc *superbloc) {
-    int fd = open(filename, O_RDONLY);
-    if (fd == -1) {
-        perror("Erreur lors de l'ouverture du conteneur");
-        exit(EXIT_FAILURE);
-    }
-
-    read(fd, superbloc, sizeof(pignoufs_superbloc));
-    close(fd);
-}
-
-// POUR ECRIRE UN BLOC (utile notamment dans CP)
-void ecrire_bloc(int fd, pignoufs_superbloc superbloc, int bloc_index, const pignoufs_bloc *bloc) {
-    off_t offset = sizeof(pignoufs_superbloc)
-                 + sizeof(pignoufs_bitmap)
-                 + superbloc.nb_i * sizeof(pignoufs_inode)
-                 + bloc_index * sizeof(pignoufs_bloc);
-
-    if (lseek(fd, offset, SEEK_SET) == -1) {
-        perror("Erreur de positionnement lors de l'écriture d'un bloc");
-        exit(EXIT_FAILURE);
-    }
-
-    if (write(fd, bloc, sizeof(pignoufs_bloc)) != sizeof(pignoufs_bloc)) {
-        perror("Erreur d'écriture d'un bloc");
-        exit(EXIT_FAILURE);
-    }
-}
-
-// POUR TROUVER UN BLOC (destiné à etre de type 5,6 ou 7) libre (utilse notamment dans CP)
-int trouver_bloc_libre(pignoufs_bitmap *bitmap, int nb_blocs) {
-    for (int i = 0; i < nb_blocs; i++) {
-        int byte = i / 8;
-        int bit = i % 8;
-        if (bitmap->octets[byte] & (1 << bit)) {
-            bitmap->octets[byte] &= ~(1 << bit); // le marquer comme occupé
-            return i;
-        }
-    }
-    return -1; // Aucun bloc libre trouvé
-}
-
-//TOUT EST DANS LE NOM DE LA FONCTION
-int trouver_inode_par_nom(int fd, pignoufs_superbloc superbloc, const char *nom) {
-
-    pignoufs_inode inode;
-    off_t base = sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap);
-
-    for (int i = 0; i < superbloc.nb_i; i++) {
-        lseek(fd, base + i * sizeof(pignoufs_inode), SEEK_SET);
-        read(fd, &inode, sizeof(pignoufs_inode));
-
-        if (strncmp(inode.nom, nom, MAX_FILENAME) == 0) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-// COMMANDE 2 = LS
+// LS -- LISTE LES FICHIERS DANS MON CONETENUR (option à implémenter)
 void pignoufs_ls(const char *filename, const char *target_file) {
-    int fd = open(filename, O_RDONLY);
-    if (fd == -1) {
-        perror("Erreur lors de l'ouverture du conteneur");
-        exit(EXIT_FAILURE);
+    pignoufs_fs fs;
+    if (pignoufs_open_fs(&fs, filename) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur dans ls\n");
+        return;
     }
 
-    pignoufs_superbloc superbloc;
-    read(fd, &superbloc, sizeof(superbloc));
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *) fs.data;
 
-    lseek(fd, sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap), SEEK_SET);
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int nb_blocs_utilises = nb_blocs_inodes + nb_blocs_allouables + 1;
+    int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
 
-    printf("Liste des fichiers stockés dans %s:\n", filename);
-    int found = 0;
+    // INDEX DU PREMIER BLOC INODE
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
 
-    for (int i = 0; i < superbloc.nb_i; i++) {
-        pignoufs_inode inode;
-        off_t offset = sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap) + i * sizeof(pignoufs_inode);
-        lseek(fd, offset, SEEK_SET);
-        ssize_t r = read(fd, &inode, sizeof(inode));
+    printf("Liste des fichiers présents dans le conteneur %s:\n", filename);
 
-        if (r != sizeof(inode)) {
-            fprintf(stderr, "Erreur lors de la lecture de l’inode %d\n", i);
+    for (int i = 0; i < nb_blocs_inodes; i++) {
+        pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+
+        // VERIFICATION DU TYPE DE BLOC
+        if (bloc->type != TYPE_INODE) {
             continue;
         }
 
-        if ((inode.flags & 1)) {
-            if (target_file && strcmp(inode.nom, target_file) != 0) {
-                continue;
-            }
+        // EST CE QUE L'INODE EST OCCUPEE
+        pignoufs_inode_data *inode = (pignoufs_inode_data *)(bloc->data);
+        if ((inode->flags & 1) == 0) {
+            continue;
+        }
 
-            printf("Fichier : %s\n", inode.nom);
-            printf("Taille : %d octets\n", inode.taille);
-
-            char *modif = ctime((time_t*)&inode.date_modif);
-            if (modif) {
-                modif[strlen(modif) - 1] = '\0'; // remove newline
-                printf("   Modifié : %s\n", modif);
-            }
-
-            if (verif_sha1_inode(fd, superbloc, &inode)) {
-                printf("Intégrité vérifiée (SHA1 conforme)\n");
-            } else {
-                printf("fichier corrompu !\n");
-            }            
-
-            found = 1;
+        // LIRE INFOS DE L'INODE
+        if (target_file == NULL || strcmp(inode->nom, target_file) == 0) {
+            printf("%s",inode->nom);
+            //printf("Nom        : %s\n", inode->nom);
+            //printf("Taille     : %d octets\n", inode->taille);
+            //printf("Flags      : 0x%08X\n", inode->flags);
+            //printf("Création   : %ld\n", (long)inode->creation);
+            //printf("Accès      : %ld\n", (long)inode->acces);
+            //printf("Modification : %ld\n", (long)inode->modification);
+            printf("\n");
         }
     }
 
-    if (!found) {
-        printf("Aucun fichier trouvé.\n");
-    }
-
-    close(fd);
+    pignoufs_close_fs(&fs);
 }
 
-// COMMANDE 3 = DF
-void pignoufs_df(const char *fsname) {
-    int fd = open(fsname, O_RDONLY);
-    if (fd == -1) {
-        perror("Erreur lors de l'ouverture du conteneur");
+// FOCNTION DF -- RENVOIE LE NOMBRE DE BLOCS DE 4Kio LIBRE = nb_b_l dans superbloc
+void pignoufs_df(const char *filename) {
+    pignoufs_fs fs;
+    if (pignoufs_open_fs(&fs, filename) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur dans df\n");
         return;
     }
 
-    //JE CONSTRUIT LES 2 STRUCT QUE JE VAIS LIRE
-    pignoufs_superbloc superbloc;
-    read(fd, &superbloc, sizeof(superbloc));
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *) fs.data;
 
+    printf("Blocs libres : %d\n", superbloc->nb_l);
 
-    printf("%d blocs libres (%d io libres)\n", superbloc.nb_l, superbloc.nb_l * 4);
-
-    close(fd);
+    pignoufs_close_fs(&fs);
 }
 
-// COMMANDE 4 = CP
+// CP -- fait copie interne et externe et l'indirection
 void pignoufs_cp(const char *fsname, const char *dest, const char *src) {
+    // VERIFICATION NOM FICHIER DEST
     if (strncmp(dest, "//", 2) != 0) {
-        fprintf(stderr, "Erreur : le nom de fichier interne doit commencer par '//'.\n");
+        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
         return;
     }
 
-    int interne;
-    FILE *fsrc = NULL;
+    int interne = 0;
+    int fd_src = -1;
+    void *data_src = NULL;
+    pignoufs_fs fs;
+    pignoufs_inode_data *inode_src = NULL;
+    int taille = 0;
 
+    // BOOLEEN interne QUI REPRESENTE SI LA COPIE EST INTERNE OU EXTERNE
     if (strncmp(src, "//", 2) == 0) {
         interne = 1;
     } else {
-        interne = 0;
-        fsrc = fopen(src, "rb");
-        if (!fsrc) {
-            perror("Impossible d’ouvrir le fichier source");
+        fd_src = open(src, O_RDONLY);
+        if (fd_src == -1) {
+            perror("Erreur ouverture fichier source");
             return;
         }
     }
 
-    int fd = open(fsname, O_RDWR);
-    if (fd == -1) {
-        perror("Erreur lors de l'ouverture du conteneur");
-        fclose(fsrc);
+    // APPEL A NOTRE FONCTION D4OUVERTURE
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur\n");
+        if (fd_src != -1) close(fd_src);
         return;
     }
 
-    pignoufs_superbloc superbloc;
-    read(fd, &superbloc, sizeof(superbloc));
+    // ON RECUPERE LES INFOS DU SUPERBLOC
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *) fs.data;
 
-    pignoufs_bitmap bitmap;
-    read(fd, &bitmap, sizeof(bitmap));
+    // CALCUL DES INDEX (premier bitmap, premier inode etc) DE NOTRE FS
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+    int nb_blocs_bitmap = nb_blocs_total - blocs_utilises;
 
-    int taille;
-    
-    pignoufs_inode inode_src;
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
+    //int premier_bloc_donnee = 1 + nb_blocs_bitmap + nb_blocs_inodes;
+
+    // SI LE FICHIER EST INTERNE ALORS ON VA CHERCHER DANS L'INODE DE CELUI-CI LES INFOS QU'ON VEUT
     if (interne) {
-        const char *clean_name = src + 2;
-        int inode_src_index = trouver_inode_par_nom(fd, superbloc, clean_name);
-        if (inode_src_index == -1) {
-            fprintf(stderr, "Fichier source interne introuvable.\n");
-            close(fd);
+        int trouve = 0;
+        for (int i = 0; i < nb_blocs_inodes; i++) {
+            pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+            if (b->type != TYPE_INODE){
+                continue;
+            }
+            pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+            if ((d->flags & 1) && strcmp(d->nom, src) == 0) {
+                inode_src = d;
+                taille = d->taille;
+                trouve = 1;
+                break;
+            }
+        }
+        if (!trouve) {
+            fprintf(stderr, "Erreur : fichier source interne introuvable.\n");
+            pignoufs_close_fs(&fs);
             return;
         }
-        lseek(fd, sizeof(pignoufs_superbloc) + sizeof(pignoufs_bitmap) + inode_src_index * sizeof(pignoufs_inode), SEEK_SET);
-        read(fd, &inode_src, sizeof(pignoufs_inode));
-        taille = inode_src.taille;
-    } else {
-        fsrc = fopen(src, "rb");
-        if (!fsrc) {
-            perror("Impossible d'ouvrir le fichier source");
-            close(fd);
-            return;
-        }
+    } 
+    // SI LE FICHIER EST EXTERNE ON TROUVE NOS INFOS AVEC STAT ST
+    else {
         struct stat st;
-        stat(src, &st);
+        if (fstat(fd_src, &st) != 0) {
+            perror("Erreur stat fichier source");
+            pignoufs_close_fs(&fs);
+            close(fd_src);
+            return;
+        }
         taille = st.st_size;
-        printf("Taille du fichier externe : %d octets\n", taille);
+        data_src = mmap(NULL, taille, PROT_READ, MAP_PRIVATE, fd_src, 0);
+        if (data_src == MAP_FAILED) {
+            perror("Erreur mmap fichier source");
+            pignoufs_close_fs(&fs);
+            close(fd_src);
+            return;
+        }
     }
 
-    // BESOIN REEL EN NOMBRE DE BLOCS
-    int nb_blocs = (taille + DATA_SIZE - 1) / DATA_SIZE;
-    int blocs_t4 = nb_blocs <= 900 ? nb_blocs : 900;
-    int restants = nb_blocs - blocs_t4;
-    int blocs_t6 = (restants > 0) ? (restants + 999) / 1000 : 0;
-    int blocs_t7 = (blocs_t6 > 1) ? 1 : 0;
-    int blocs_total = nb_blocs + blocs_t6 + blocs_t7;
+    // CALCUL DU NOMBRE DE BLOCS NECESSAIRES A LA COPIE
+    int nb_blocs_data = (taille + DATA_SIZE - 1) / DATA_SIZE;
+    int nb_blocs_t5 = (nb_blocs_data <= 900) ? nb_blocs_data : 900;
+    int restants = nb_blocs_data - nb_blocs_t5;
+    int nb_blocs_t6 = (restants > 0) ? (restants <= 1000 ? 1 : (restants + 999) / 1000) : 0;
+    int nb_blocs_t7 = (nb_blocs_t6 > 1) ? 1 : 0;
+    int blocs_total = nb_blocs_data + nb_blocs_t6 + nb_blocs_t7;
 
-    if (blocs_total > superbloc.nb_l) {
-        fprintf(stderr, "Pas assez de blocs libres dans le conteneur.\n");
-        close(fd);
-        fclose(fsrc);
-        return;
+    if (nb_blocs_t7==1 && nb_blocs_t6 >= 1000){
+        fprintf(stderr, "Erreur : ficheir trop volumineux.\n");
+        goto fin_cp;
     }
 
-    // ON PREPARE L'INODE
-    pignoufs_inode inode_dest;
-    memset(&inode_dest, 0, sizeof(inode_dest));
-    inode_dest.flags = 1 | (1 << 1) | (1 << 2);
-    inode_dest.taille = taille;
-    inode_dest.date_crea = time(NULL);
-    inode_dest.date_modif = inode_dest.date_crea;
-    strncpy(inode_dest.nom, dest+2, MAX_FILENAME - 1);
-    inode_dest.nom[MAX_FILENAME - 1] = '\0';
+    // SI CA DEMANDE PLUS QU'ON PEUT OFFRIR ALORS ECHEC
+    if (blocs_total > superbloc->nb_l) {
+        fprintf(stderr, "Erreur : pas assez de blocs libres.\n");
+        goto fin_cp;
+    }
 
-    // TROUVER UNE INODE LIBRE
-    lseek(fd, sizeof(superbloc) + sizeof(bitmap), SEEK_SET);
+    // CHERCHE UEN INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
     int inode_dest_index = -1;
-    pignoufs_inode temp;
-    for (int i = 0; i < superbloc.nb_i; i++) {
-        read(fd, &temp, sizeof(pignoufs_inode));
-        if (!(temp.flags & 1)) {
+    pignoufs_inode_data *inode_dest = NULL;
+    for (int i = 0; i < nb_blocs_inodes; i++) {
+        pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+        if (b->type != TYPE_INODE){
+            continue;
+        }
+        pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+        if (!(d->flags & 1)) {
+            inode_dest = d;
+            memset(inode_dest, 0, sizeof(pignoufs_inode_data));
             inode_dest_index = i;
             break;
         }
     }
-    if (inode_dest_index == -1) {
-        fprintf(stderr, "Aucune inode libre disponible\n");
-        close(fd);
-        fclose(fsrc);
-        return;
+    if (!inode_dest) {
+        fprintf(stderr, "Erreur : aucune inode libre.\n");
+        goto fin_cp;
     }
 
-    pignoufs_bloc current_bloc;
-    memset(&current_bloc, 0, sizeof(current_bloc));
+    // ON REMPLIT NOTRE INODE AVEC LES BONNES INFOS
+    inode_dest->flags = 1 | (1 << 1) | (1 << 2);
+    inode_dest->taille = taille;
+    inode_dest->creation = time(NULL);
+    inode_dest->modification = inode_dest->creation;
+    inode_dest->acces = inode_dest->creation;
+    strncpy(inode_dest->nom, dest, 255);
+    inode_dest->nom[255] = '\0';
 
-    // BLOC DE DONNEES = TYPE 5
-    for (int i = 0; i < blocs_t4; i++) {
-        int bloc_index = trouver_bloc_libre(&bitmap, superbloc.nb_b);
-        if (bloc_index == -1) {
-            fprintf(stderr, "Erreur : plus de blocs libres (directs).\n");
-            return;
+    // ON RECUPERE LE (ou les) BITMAP
+    pignoufs_bloc **bitmap_blocs = malloc(nb_blocs_bitmap * sizeof(pignoufs_bloc *));
+    if (!bitmap_blocs) {
+        fprintf(stderr, "Erreur malloc bitmap_blocs\n");
+        goto fin_cp;
+    }
+    for (int i = 0; i < nb_blocs_bitmap; i++) {
+        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs.data + (1 + i) * BLOCK_SIZE);
+    }
+
+    // COMPTEUR 
+    int octets_ecrits = 0;
+
+    // BOUCLE SUR LES BLOCS 'SIMPLE' (type 5)
+    for (int i = 0; i < nb_blocs_t5; i++) {
+        // CHERCHE BLOC LIBRE
+        int current_index = trouver_bloc_libre(bitmap_blocs, superbloc);
+        if (current_index == -1) {
+            fprintf(stderr, "Erreur : plus de blocs libres.\n");
+            goto fin_cp;
         }
+        // INITIALISE LE BLOC
+        pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs.data + current_index * BLOCK_SIZE);
+        memset(current_bloc, 0, sizeof(pignoufs_bloc));
+        current_bloc->type = TYPE_DONNEE;
 
+        // COPIE LES DONNEES
+        size_t to_copy = (taille - octets_ecrits >= DATA_SIZE) ? DATA_SIZE : (taille - octets_ecrits);
         if (interne) {
-            int bloc_source = inode_src.blocs[i];
-            lseek(fd, bloc_source * BLOCK_SIZE, SEEK_SET);
-            read(fd, current_bloc.data, DATA_SIZE);
-        } else {
-            fread(current_bloc.data, 1, DATA_SIZE, fsrc);
+            int bloc_src = inode_src->blocs[i];
+            pignoufs_bloc *b_src = (pignoufs_bloc *)((char *)fs.data + bloc_src * BLOCK_SIZE);
+            memcpy(current_bloc->data, b_src->data, to_copy);
+        } 
+        else {
+            memcpy(current_bloc->data, (char *)data_src + octets_ecrits, to_copy);
         }
+        calculer_sha1_bloc(current_bloc);
 
-        calculer_sha1_bloc(&current_bloc);
-        current_bloc.type = 5;
-
-        inode_dest.blocs[i] = bloc_index;
-        ecrire_bloc(fd, superbloc, bloc_index, &current_bloc);
+        inode_dest->blocs[i] = current_index;
+        octets_ecrits += to_copy;
     }
 
-    // BLOC INDERECTION SIMPLE = TYPE 6
+    // BOUCLE BLOC INDIRECTION SIMPLE
     int32_t a7[1000];
     for (int i = 0; i < 1000; i++) a7[i] = -1;
 
-    for (int i = 0; i < blocs_t6; i++) {
-        int bloc_t6_index = trouver_bloc_libre(&bitmap, superbloc.nb_b);
-        if (bloc_t6_index == -1) {
-            fprintf(stderr, "Erreur : plus de blocs libres (indirection simple).\n");
-            return;
+    for (int i = 0; i < nb_blocs_t6; i++) {
+        int current_indir_index = trouver_bloc_libre(bitmap_blocs, superbloc);
+        if (current_indir_index == -1) {
+            fprintf(stderr, "Erreur : plus de blocs libres.\n");
+            goto fin_cp;
         }
 
-        pignoufs_bloc bloc6;
-        memset(&bloc6, 0, sizeof(bloc6));
-        bloc6.type = 6;
-        int32_t *a6 = (int32_t *)bloc6.data;
-        for (int j = 0; j < 1000; j++) a6[j] = -1;
+        pignoufs_bloc *current_bloc_indir = (pignoufs_bloc *)((char *)fs.data + current_indir_index * BLOCK_SIZE);
+        memset(current_bloc_indir, 0, sizeof(pignoufs_bloc));
+        memset(current_bloc_indir->data, -1, sizeof(current_bloc_indir->data));
+        current_bloc_indir->type = TYPE_INDIRECTION_SIMPLE;
 
+        int32_t a6[1000];
+        for (int i = 0; i < 1000; i++) a6[i] = -1;
+        
+        // BOUCLE SUR LES 1000 BLOCS DE DONNEES DU BLOC D'INDIR ACTUEL
         for (int j = 0; j < 1000 && restants > 0; j++) {
-            int bloc_index = trouver_bloc_libre(&bitmap, superbloc.nb_b);
-            if (bloc_index == -1) {
-                fprintf(stderr, "Erreur : plus de blocs libres (directs).\n");
-                return;
+            int current_index = trouver_bloc_libre(bitmap_blocs, superbloc);
+            if (current_index == -1) {
+                fprintf(stderr, "Erreur : plus de blocs libres.\n");
+                goto fin_cp;
             }
 
+            // INITIALISE LE BLOC
+            pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs.data + current_index * BLOCK_SIZE);
+            memset(current_bloc, 0, sizeof(pignoufs_bloc));
+            current_bloc->type = TYPE_DONNEE;
+
+            // COPIE LES DONNEES
+            size_t to_copy = (taille - octets_ecrits >= DATA_SIZE) ? DATA_SIZE : (taille - octets_ecrits);
             if (interne) {
-                int bloc_source = inode_src.blocs[i];
-                lseek(fd, bloc_source * BLOCK_SIZE, SEEK_SET);
-                read(fd, current_bloc.data, DATA_SIZE);
-            } else {
-                fread(current_bloc.data, 1, DATA_SIZE, fsrc);
+                int bloc_src = -1;
+                // CAS OU LE FICHIER SOURCE INTERNE N'A QU'1 BLOC D'INDIR (t6)
+                if (nb_blocs_t6 == 1) {
+                    int *ptr = (int *)((char *)fs.data + inode_src->bloc_indir * BLOCK_SIZE);
+                    bloc_src = ptr[j];
+                } 
+                // CAS OU IL Y EN A PLUSIEURS (donc avce un t7)
+                else {
+                    int *ptr_t7 = (int *)((char *)fs.data + inode_src->bloc_indir * BLOCK_SIZE);
+                    int bloc_indir_simple = ptr_t7[i];
+                    int *ptr_t6 = (int *)((char *)fs.data + bloc_indir_simple * BLOCK_SIZE);
+                    bloc_src = ptr_t6[j];
+                }
+                if (bloc_src != -1) {
+                    pignoufs_bloc *b_src = (pignoufs_bloc *)((char *)fs.data + bloc_src * BLOCK_SIZE);
+                    memcpy(current_bloc->data, b_src->data, to_copy);
+                }
             }
+            else {
+                memcpy(current_bloc->data, (char *)data_src + octets_ecrits, to_copy);
+            }
+            calculer_sha1_bloc(current_bloc);
 
-            calculer_sha1_bloc(&current_bloc);
-            current_bloc.type = 5;
-            ecrire_bloc(fd, superbloc, bloc_index, &current_bloc);
-
-            a6[j] = bloc_index;
+            octets_ecrits += to_copy;
             restants--;
+            a6[j] = current_index;
         }
+        
+        // COPIE LE TABLEAU DES BLOCS D'INDIRECTION SIMPLE DANS LE BLOC INDIR D
+        memcpy(current_bloc_indir->data, a6, sizeof(a6));
 
-        ecrire_bloc(fd, superbloc, bloc_t6_index, &bloc6);
-
-        if (blocs_t7 == 0) {
-            inode_dest.bloc_indir = bloc_t6_index;
-        } else {
-            a7[i] = bloc_t6_index;
+        // S'IL Y A UN BLOC D'INDIR DOUBLE, ON SAUVEGARDE L'ADRESSE DANS CELUI CI
+        if (nb_blocs_t7 == 1) {
+            a7[i]=current_indir_index;
+        }
+        // SINON
+        else if (nb_blocs_t6==1){
+            inode_dest->bloc_indir = current_indir_index;
         }
     }
 
-    // BLOC INDIRECTION DOUBLE = TYPE 7
-    if (blocs_t7 == 1) {
-        int bloc_t7_index = trouver_bloc_libre(&bitmap, superbloc.nb_b);
+    if (nb_blocs_t7 == 1) {
+        int bloc_t7_index = trouver_bloc_libre(bitmap_blocs, superbloc);
         if (bloc_t7_index == -1) {
             fprintf(stderr, "Erreur : plus de blocs libres (indirection double).\n");
-            return;
+            goto fin_cp;
         }
 
-        pignoufs_bloc bloc7;
-        memset(&bloc7, 0, sizeof(bloc7));
-        bloc7.type = 7;
-        int32_t *b7 = (int32_t *)bloc7.data;
-        for (int i = 0; i < 1000; i++) b7[i] = a7[i];
+        // INITIALISE LE BLOC
+        pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs.data + bloc_t7_index * BLOCK_SIZE);
+        memset(current_bloc, 0, sizeof(pignoufs_bloc));
+        current_bloc->type = TYPE_INDIRECTION_DOUBLE;
+        memcpy(current_bloc->data, a7, sizeof(a7));
+        inode_dest->bloc_indir = bloc_t7_index;
 
-        ecrire_bloc(fd, superbloc, bloc_t7_index, &bloc7);
-        inode_dest.bloc_indir = bloc_t7_index;
+        calculer_sha1_bloc(current_bloc);
+
     }
 
-    // === Écriture finale des structures ===    
-    lseek(fd, sizeof(superbloc) + sizeof(bitmap) + inode_dest_index * sizeof(pignoufs_inode), SEEK_SET);
-    write(fd, &inode_dest, sizeof(inode_dest));
-    lseek(fd, sizeof(superbloc), SEEK_SET);
-    write(fd, &bitmap, sizeof(bitmap));
-    superbloc.nb_f++;
-    superbloc.nb_l -= blocs_total;
-    lseek(fd, 0, SEEK_SET);
-    write(fd, &superbloc, sizeof(superbloc));
+    superbloc->nb_f++;
 
-    if (!interne && fsrc) {
-        fclose(fsrc);
-    }    
-    close(fd);
+    calculer_sha1_superbloc(superbloc);
+    for (int i=0; i<nb_blocs_bitmap; i++){
+        calculer_sha1_bloc(bitmap_blocs[i]);
+    }
+    calculer_sha1_bloc((pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + inode_dest_index) * BLOCK_SIZE));
+
+
+    fin_cp:
+    msync(fs.data, fs.size, MS_SYNC);
+    if (data_src) munmap(data_src, taille);
+    if (fd_src != -1) close(fd_src);
+    pignoufs_close_fs(&fs);
+
+    free(bitmap_blocs);
+
     printf("Fichier '%s' copié sous le nom '%s' dans le conteneur.\n", src, dest);
 }
 
-// COMMANDE 5 = RM
-void pignoufs_rm(const char *fsname, const char *target_file) {
-
-    int fd = open(fsname, O_RDWR);
-    if (fd == -1) {
-        perror("Erreur lors de l'ouverture du conteneur");
+// RM -- vide l'inode et les blocs utilisés et met a jour le nitmap et le superbloc
+void pignoufs_rm(const char *filename, const char *target) {
+    pignoufs_fs fs;
+    if (pignoufs_open_fs(&fs, filename) != 0) {
+        fprintf(stderr, "Erreur : ouverture conteneur dans rm\n");
         return;
     }
 
-    pignoufs_superbloc superbloc;
-    read(fd, &superbloc, sizeof(superbloc));
+    // ON RECUPERE LES INFOS SUR LE SUPERBLOC
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs.data;
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int nb_blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+    int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
 
-    pignoufs_bitmap bitmap;
-    read(fd, &bitmap, sizeof(bitmap));
+    // ON RECUPERE LES BITMAP (ou le)
+    pignoufs_bloc *bitmap_blocs[nb_blocs_bitmap];
+    for (int i = 0; i < nb_blocs_bitmap; i++) {
+        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs.data + (1 + i) * BLOCK_SIZE);
+    }
 
-    // DEPLACE LA TETE DE LECTURE LA OU SONT RANGES LES INODES
-    lseek(fd, sizeof(superbloc) + sizeof(bitmap), SEEK_SET);
+    pignoufs_inode_data *inode = NULL;
+    pignoufs_bloc *bloc_inode = NULL;
 
-    pignoufs_inode inode;
-    int inode_dest_index = -1;
+    // ON CHERCHE L'INODE CORRESPONDANT A NOTRE FICHIER
+    for (int i = 0; i < nb_blocs_inodes; i++) {
+        pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+        if (b->type != TYPE_INODE) continue;
 
-    // ON CHERCHE L'INODE QUI A POUR NOM "target_file" ET ON NOTE SON INDEX
-    for (int i = 0; i < superbloc.nb_i; i++) {
-        read(fd, &inode, sizeof(inode));
-        if ((inode.flags & 1) && strcmp(inode.nom, target_file) == 0) {
-            inode_dest_index = i;
+        pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+        if (!(d->flags & 1)) continue;
+
+        if (strcmp(d->nom, target) == 0) {
+            inode = d;
+            bloc_inode = b;
             break;
         }
     }
 
-    if (inode_dest_index == -1) {
-        fprintf(stderr, "Fichier '%s' non trouvé.\n", target_file);
-        close(fd);
+    if (inode == NULL) {
+        fprintf(stderr, "Erreur : fichier '%s' non trouvé.\n", target);
+        pignoufs_close_fs(&fs);
         return;
     }
 
-    // ON VIDE LES BLOCS UTILISES (on sait où ils sont avec l'attribut inode.blocs[i] voir struct)
-    int nb_blocs = (inode.taille + DATA_SIZE - 1) / DATA_SIZE;
-    for (int i = 0; i < nb_blocs; i++) {
-        int b = inode.blocs[i];
-        if (b >= 0) {
-            int byte = b / 8;
-            int bit = b % 8;
-            // ON MET A JOUR LE BITMAP
-            bitmap.octets[byte] |= (1 << bit);
+
+    // ON VIDE LES 900 BLOCS DU CHAMP BLOC DE L'INODE
+    for (int j = 0; j < 900; j++) {
+        if (inode->blocs[j] != 0) {
+            liberer_bloc(bitmap_blocs,  superbloc, &fs, inode->blocs[j]);
         }
     }
 
-    // ON MET A JOUR L'INODE
-    memset(&inode, 0, sizeof(inode));
+    // ON LIBERE SUIVANT LE CHAMP BLOC_INDIR 
+    if (inode->bloc_indir != -1) {
+        pignoufs_bloc *current_bloc_indir = (pignoufs_bloc *)((char *)fs.data + inode->bloc_indir * BLOCK_SIZE);
 
-    // ON ECRIT PAR DESSUS L4ANCIENNE
-    off_t inode_offset = sizeof(superbloc) + sizeof(bitmap) + inode_dest_index * sizeof(inode);
-    lseek(fd, inode_offset, SEEK_SET);
-    write(fd, &inode, sizeof(inode));
+        if (current_bloc_indir->type == TYPE_INDIRECTION_SIMPLE) {
+            int *indir = (int *)current_bloc_indir->data;
+            for (int j = 0; j < 1000; j++) {
+                if (indir[j] != -1) {
+                    liberer_bloc(bitmap_blocs,  superbloc, &fs, indir[j]);
+                }
+            }
+            liberer_bloc(bitmap_blocs,  superbloc, &fs, inode->bloc_indir);
+        }
+        else if (current_bloc_indir->type == TYPE_INDIRECTION_DOUBLE) {
+            int *indir_double = (int *)current_bloc_indir->data;
+            for (int j = 0; j < 1000; j++) {
+                if (indir_double[j] != -1) {
+                    pignoufs_bloc *indir_simple_bloc = (pignoufs_bloc *)((char *)fs.data + indir_double[j] * BLOCK_SIZE);
+                    int *indir_simple = (int *)indir_simple_bloc->data;
 
-    // ON MET A JOUR LE SUPERBLOC
-    superbloc.nb_f--;
-    superbloc.nb_l += nb_blocs;
+                    for (int k = 0; k < 1000; k++) {
+                        if (indir_simple[k] != -1) {
+                            liberer_bloc(bitmap_blocs,  superbloc, &fs, indir_simple[k]);
+                        }
+                    }
+                    liberer_bloc(bitmap_blocs,  superbloc, &fs, indir_double[j]);
+                }
+            }
+            liberer_bloc(bitmap_blocs,  superbloc, &fs, inode->bloc_indir);
+        }
+    }
 
-    // ON ECRUIT PAR DESSUS LE SUPERBLOC ET LE BITMAP
-    lseek(fd, 0, SEEK_SET);
-    write(fd, &superbloc, sizeof(superbloc));
+    // Nettoyage de l'inode
+    memset(inode, 0, sizeof(pignoufs_inode_data));
+    calculer_sha1_bloc(bloc_inode);
 
-    lseek(fd, sizeof(superbloc), SEEK_SET);
-    write(fd, &bitmap, sizeof(bitmap));
+    superbloc->nb_f--;
+    calculer_sha1_superbloc(superbloc);
 
-    printf("Fichier '%s' supprimé avec succès.\n", target_file);
+    msync(fs.data, fs.size, MS_SYNC);
+    pignoufs_close_fs(&fs);
 
-    close(fd);
+    printf("Fichier '%s' supprimé.\n", target);
 }
+
