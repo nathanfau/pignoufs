@@ -70,6 +70,9 @@ void pignoufs_ls(const char *filename, const char *target_file);
 void pignoufs_df(const char *filename);
 void pignoufs_cp(const char *fsname, const char *dest, const char *src);
 void pignoufs_rm(const char *filename, const char *target);
+void pignoufs_chmod(const char *fsname, const char *filename, const char *mode);
+void pignoufs_cat(const char *fsname, const char *filename);
+
 
 void handle_sigint(int sig);
 void pignoufs_lock(const char *fsname, const char *target, const char *mode);

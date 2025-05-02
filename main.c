@@ -45,11 +45,11 @@ int main(int argc, char *argv[]) {
         const char *target = argv[3];
         pignoufs_rm(filename, target);
     }
-    else if (strcmp(commande, "lock") == 0 && argc >= 4) {
+    /*else if (strcmp(commande, "lock") == 0 && argc >= 4) {
         const char *target = argv[3];
         const char *mode = (argc > 4) ? argv[4] : "r"; // PAR DEFAUT 'r'
         pignoufs_lock(filename, target, mode);
-    }
+    }*/
     else {
         printf("Commande inconnue : %s\n", commande);
         return 1;

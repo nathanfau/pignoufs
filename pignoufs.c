@@ -577,7 +577,7 @@ void pignoufs_cp(const char *fsname, const char *dest, const char *src) {
 
     printf("Fichier '%s' copié sous le nom '%s' dans le conteneur.\n", src, dest);
 }
-
+    
 // RM -- vide l'inode et les blocs utilisés et met a jour le nitmap et le superbloc
 void pignoufs_rm(const char *filename, const char *target) {
     pignoufs_fs fs;
@@ -678,3 +678,191 @@ void pignoufs_rm(const char *filename, const char *target) {
     printf("Fichier '%s' supprimé.\n", target);
 }
 
+void pignoufs_chmod(const char *fsname, const char *filename, const char *mode) {
+    // VERIFICATION NOM FICHIER DEST
+    if (strncmp(filename, "//", 2) != 0) {
+        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
+        return;
+    }
+
+    // VERIFICATION MODE VALIDE
+    if (strlen(mode) != 2) {
+        fprintf(stderr, "Erreur : mode invalide. Utilisez +r, -r, +w ou -w.\n");
+        return;
+    }
+    
+    pignoufs_fs fs;
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur : ouverture conteneur dans chmod\n");
+        return;
+    }
+
+    // ON RECUPERE LES INFOS SUR LE SUPERBLOC
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs.data;
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int nb_blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+    int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
+
+    // ON RECUPERE LES BITMAP (ou le)
+    pignoufs_bloc *bitmap_blocs[nb_blocs_bitmap];
+    for (int i = 0; i < nb_blocs_bitmap; i++) {
+        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs.data + (1 + i) * BLOCK_SIZE);
+    }
+
+    pignoufs_inode_data *inode = NULL;
+    pignoufs_bloc *bloc_inode = NULL;
+
+    // ON CHERCHE L'INODE CORRESPONDANT A NOTRE FICHIER
+    for (int i = 0; i < nb_blocs_inodes; i++) {
+        pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+        if (b->type != TYPE_INODE) continue;
+
+        pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+        if (!(d->flags & 1)) continue;
+
+        if (strcmp(d->nom, filename) == 0) {
+            inode = d;
+            bloc_inode = b;
+            break;
+        }
+    }
+
+    if (inode == NULL) {
+        fprintf(stderr, "Erreur : fichier '%s' non trouvé.\n", filename);
+        pignoufs_close_fs(&fs);
+        return;
+    }
+
+    int bit_to_change = 1;
+    if (mode[1] == 'w') {
+        bit_to_change = 2;
+    } else if (mode[1] != 'r') {
+        fprintf(stderr, "Erreur : mode invalide. Utilisez +r, -r, +w ou -w.\n");
+        return;
+    }
+
+    if (mode[0] == '-') {
+        inode->flags &= ~(1 << bit_to_change);
+    } else if (mode[0] == '+') {
+        inode->flags |= (1 << bit_to_change);
+    } else {
+        fprintf(stderr, "Erreur : mode invalide. Utilisez +r, -r, +w ou -w.\n");
+        return;
+    }
+
+    calculer_sha1_bloc(bloc_inode);
+    msync(fs.data, fs.size, MS_SYNC);
+    pignoufs_close_fs(&fs);
+
+    printf("Droits du fichier '%s' modifiés.\n", filename);
+}
+
+void pignoufs_cat(const char *fsname, const char *filename) {
+    // VERIFICATION NOM FICHIER DEST
+    if (strncmp(filename, "//", 2) != 0) {
+        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
+        return;
+    }
+    
+    pignoufs_fs fs;
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur : ouverture conteneur dans chmod\n");
+        return;
+    }
+
+    // ON RECUPERE LES INFOS SUR LE SUPERBLOC
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs.data;
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int nb_blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+    int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
+
+    // ON RECUPERE LES BITMAP (ou le)
+    pignoufs_bloc *bitmap_blocs[nb_blocs_bitmap];
+    for (int i = 0; i < nb_blocs_bitmap; i++) {
+        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs.data + (1 + i) * BLOCK_SIZE);
+    }
+
+    pignoufs_inode_data *inode = NULL;
+    pignoufs_bloc *bloc_inode = NULL;
+
+    // ON CHERCHE L'INODE CORRESPONDANT A NOTRE FICHIER
+    for (int i = 0; i < nb_blocs_inodes; i++) {
+        pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+        if (b->type != TYPE_INODE) continue;
+
+        pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+        if (!(d->flags & 1)) continue;
+
+        if (strcmp(d->nom, filename) == 0) {
+            inode = d;
+            bloc_inode = b;
+            break;
+        }
+    }
+
+    if (inode == NULL) {
+        fprintf(stderr, "Erreur : fichier '%s' non trouvé.\n", filename);
+        pignoufs_close_fs(&fs);
+        return;
+    }
+
+    // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
+    if (!(inode->flags & (1 << 1))) {
+        fprintf(stderr, "Erreur : fichier non lisible (pas de droit de lecture).\n");
+        pignoufs_close_fs(&fs);
+        return;
+    }
+    
+    // ON VERIFIE QUE LE BLOC N'EST PAS VEROUILLE EN ECRITURE
+    if (inode->flags & (1 << 4)) {
+        fprintf(stderr, "Erreur : fichier verrouillé en écriture.\n");
+        pignoufs_close_fs(&fs);
+        return;
+    }
+    // ON POSE UN VERROU DE LECTURE
+    inode->flags |= (1 << 3);  // verrou lecture
+
+    // LECTURE DU COTNENU DES BLOCS
+
+    // Taille restante à lire depuis le fichier
+    int taille_restante = inode->taille;
+
+    // Pour chaque bloc de données direct (max 900)
+    for (int i = 0; i < INODE_BLOCKS && taille_restante > 0; i++) {
+        int bloc_id = inode->blocs[i];
+
+        // Si le bloc est invalide, on arrête
+        if (bloc_id == -1) {
+            break;
+        }
+
+        // On accède au bloc de données via mmap
+        pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_id * BLOCK_SIZE);
+
+        // Nombre d'octets à lire dans ce bloc (max DATA_SIZE ou le reste du fichier)
+        int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
+
+        // On affiche les octets du bloc
+        fwrite(bloc->data, 1, nb_octets, stdout);
+
+        // On décrémente la taille restante
+        taille_restante -= nb_octets;
+    }
+
+    // MANQUE : BLOCS D'INDIRECTION SIMPLES ET DOUBLES
+
+    // ENLEVER LE VERROU DE LECTURE DE L'INOCE DU FICHIER
+    inode->flags &= ~(1 << 3);  // verrou lecture
+
+    calculer_sha1_bloc(bloc_inode);
+    msync(fs.data, fs.size, MS_SYNC);
+    pignoufs_close_fs(&fs);
+
+    printf("Contenu du fichier '%s' affiché.\n", filename);
+}
