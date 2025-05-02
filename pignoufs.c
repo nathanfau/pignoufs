@@ -769,7 +769,7 @@ void pignoufs_cat(const char *fsname, const char *filename) {
     
     pignoufs_fs fs;
     if (pignoufs_open_fs(&fs, fsname) != 0) {
-        fprintf(stderr, "Erreur : ouverture conteneur dans chmod\n");
+        fprintf(stderr, "Erreur : ouverture conteneur dans cat\n");
         return;
     }
 
@@ -855,14 +855,67 @@ void pignoufs_cat(const char *fsname, const char *filename) {
         taille_restante -= nb_octets;
     }
 
-    // MANQUE : BLOCS D'INDIRECTION SIMPLES ET DOUBLES
+
+    if (inode->bloc_indir != -1) {
+        // Accès au bloc d'indirection
+        pignoufs_bloc *bloc_indir = (pignoufs_bloc *)((char *)fs.data + inode->bloc_indir * BLOCK_SIZE);
+    
+        // Vérification du type
+        if (bloc_indir->type == TYPE_INDIRECTION_SIMPLE) {
+            // On traite son contenu comme un tableau d'entiers (bloc_id)
+            int32_t *blocs_data = (int32_t *)bloc_indir->data;
+    
+            for (int i = 0; i < 1000 && taille_restante > 0; i++) {
+                int bloc_id = blocs_data[i];
+    
+                if (bloc_id == -1) break;
+    
+                // On accède au bloc de données pointé
+                pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_id * BLOCK_SIZE);
+    
+                int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
+    
+                fwrite(bloc->data, 1, nb_octets, stdout);
+    
+                taille_restante -= nb_octets;
+            }
+        }
+    }
+    
+    if (inode->bloc_indir != -1) {
+        pignoufs_bloc *bloc_indir = (pignoufs_bloc *)((char *)fs.data + inode->bloc_indir * BLOCK_SIZE);
+    
+        if (bloc_indir->type == TYPE_INDIRECTION_DOUBLE) {
+            int32_t *blocs_indirects = (int32_t *)bloc_indir->data;
+    
+            for (int i = 0; i < 1000 && taille_restante > 0; i++) {
+                int bloc_indir_simple_id = blocs_indirects[i];
+                if (bloc_indir_simple_id == -1) break;
+    
+                // Accès au bloc d'indirection simple
+                pignoufs_bloc *bloc_indir_simple = (pignoufs_bloc *)((char *)fs.data + bloc_indir_simple_id * BLOCK_SIZE);
+                int32_t *blocs_data = (int32_t *)bloc_indir_simple->data;
+    
+                for (int j = 0; j < 1000 && taille_restante > 0; j++) {
+                    int bloc_data_id = blocs_data[j];
+                    if (bloc_data_id == -1) break;
+    
+                    pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_data_id * BLOCK_SIZE);
+                    int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
+                    fwrite(bloc->data, 1, nb_octets, stdout);
+                    taille_restante -= nb_octets;
+                }
+            }
+        }
+    }
+    
 
     // ENLEVER LE VERROU DE LECTURE DE L'INOCE DU FICHIER
     inode->flags &= ~(1 << 3);  // verrou lecture
 
     calculer_sha1_bloc(bloc_inode);
     msync(fs.data, fs.size, MS_SYNC);
-    pignoufs_close_fs(&fs);
 
     printf("Contenu du fichier '%s' affiché.\n", filename);
+    pignoufs_close_fs(&fs);
 }
