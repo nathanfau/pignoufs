@@ -28,8 +28,9 @@ fichier_indirection_simple.bin:
 fichier_indirection_double.bin:
 	dd if=/dev/urandom of=$@ bs=1M count=8
 
-exemple: $(TARGET) fichier_indirection_simple.bin fichier_indirection_double.bin
-	./pignoufs mkfs conteneur.fs 20 3800
+exemple: $(TARGET) 
+	@echo "ECHO ------- fichier_indirection_simple.bin fichier_indirection_double.bin"
+	./pignoufs mkfs conteneur.fs 20 6000
 	@echo " "
 	./pignoufs cp conteneur.fs //test_simple test_pignoufs.txt
 	@echo " "
@@ -40,5 +41,14 @@ exemple: $(TARGET) fichier_indirection_simple.bin fichier_indirection_double.bin
 	./pignoufs df conteneur.fs
 	@echo " "
 	./pignoufs afficher_superbloc conteneur.fs
+	@echo " "
+	./pignoufs rm conteneur.fs //test_simple_copie
+	@echo " "
+	./pignoufs ls conteneur.fs
+	@echo " "
+	./pignoufs chmod conteneur.fs //test_simple +r
+	@echo " "
+	@echo "./pignoufs cat conteneur.fs //test_simple"
+#marche mais ca prend bcp de place donc j'enlève
 	@echo " "
 	@echo "\nPENSER A MAKE CLEAN (surtout avant de push) CAR LES FICHIER CREES POUR LE TEST SONT UN PEU LOURDS"

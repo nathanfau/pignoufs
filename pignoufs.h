@@ -2,60 +2,79 @@
 #define PIGNOUFS_H
 
 #include <stdint.h>
+#include <sys/mman.h>    
+#include <fcntl.h>       
+#include <unistd.h> 
+#include <string.h> 
+#include <sys/stat.h>
 
-#define BLOCK_SIZE 4096      // Taille d'un bloc (4Ko)
-#define DATA_SIZE 4000       // Taille réelle des données dans un bloc
-#define MAX_FILENAME 255     // Taille max du nom de fichier
-#define INODE_BLOCKS 900     // Nombre d'adresses de blocs directes dans une inode
+#define BLOCK_SIZE 4096 
+#define DATA_SIZE 4000 
+#define MAX_FILENAME 255 
+#define INODE_BLOCKS 900 
 
-// Définition du Superbloc
+#define TYPE_SUPERBLOC 1
+#define TYPE_BITMAP 2
+#define TYPE_INODE 3
+#define TYPE_BLOC_LIBRE 4
+#define TYPE_DONNEE 5
+#define TYPE_INDIRECTION_SIMPLE 6
+#define TYPE_INDIRECTION_DOUBLE 7
+
+
 typedef struct {
-    char magic[8];          // Signature du système ("pignoufs")
-    int32_t nb_b;          // Nombre total de blocs
-    int32_t nb_i;          // Nombre total d'inodes
-    int32_t nb_a;          // Nombre total de blocs allouables
-    int32_t nb_l;          // Nombre de blocs libres
-    int32_t nb_f;          // Nombre de fichiers existants
-    char zero[3972];       // Remplissage pour alignement
+    char magic[8];     
+    int32_t nb_b; 
+    int32_t nb_i; 
+    int32_t nb_a; 
+    int32_t nb_l;    
+    int32_t nb_f;    
+    char zero[3972];
+    uint8_t sha1[20];
+    int32_t type;          
+    char unused[72];
 } pignoufs_superbloc;
 
-// Définition du Bitmap des blocs libres
 typedef struct {
-    uint8_t octets[4000];     // Chaque bit représente un bloc (1 = libre, 0 = occupé)
-    char unused[96];        // Alignement
-} pignoufs_bitmap;
-
-// Définition de l'Inode (métadonnées d'un fichier)
-typedef struct {
-    int32_t flags;           // Permissions et types (lecture/écriture/répertoire)
-    int32_t taille;          // Taille du fichier en octets
-    int32_t date_crea;       // Date de création (timestamp)
-    int32_t date_modif;      // Date de modification
-    char nom[MAX_FILENAME];  // Nom du fichier (max 255 caractères)
-    int32_t blocs[INODE_BLOCKS]; // Liste des blocs où sont stockées les données du fichier
-    int32_t bloc_indir;     // Bloc d’indirection simple ou double (si fichier trop gros)
-    char extension[120];     // Extensions possibles
-} pignoufs_inode;
-
-// Définition d'un bloc de données
-typedef struct {
-    uint8_t data[DATA_SIZE];   // Données du fichier (4000 octets)
-    uint8_t sha1[20];         // Empreinte SHA1 pour intégrité
-    int32_t type;          // Type de bloc (données, inode, bitmap, etc.)
-    char unused[72];       // Alignement
+    uint8_t data[DATA_SIZE]; 
+    uint8_t sha1[20];        
+    int32_t type;          
+    char unused[72];
 } pignoufs_bloc;
 
-// Fonctions de gestion du système de fichiers
+typedef struct {
+    uint32_t flags;
+    uint32_t taille;
+    uint32_t creation;
+    uint32_t acces;
+    uint32_t modification;
+    char nom[256];
+    int32_t blocs[INODE_BLOCKS];
+    int32_t bloc_indir;
+    char extension[120];
+} pignoufs_inode_data;
+
+typedef struct {
+    int fd;      
+    size_t size;  
+    void *data; 
+} pignoufs_fs;
+
+int pignoufs_open_fs(pignoufs_fs *fs, const char *filename);
+void pignoufs_close_fs(pignoufs_fs *fs);
+void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, pignoufs_fs *fs, int bloc_a_liberer);
 void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs);
 void afficher_superbloc(const char *filename);
-void lire_superbloc(const char *filename, pignoufs_superbloc *superbloc);
-void ecrire_bloc(int fd, pignoufs_superbloc superbloc, int bloc_index, const pignoufs_bloc *bloc);
-int trouver_bloc_libre(pignoufs_bitmap *bitmap, int nb_blocs_allouables);
-int trouver_inode_par_nom(int fd, pignoufs_superbloc superbloc, const char *nom);
+int trouver_bloc_libre(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc);
 void pignoufs_ls(const char *filename, const char *target_file);
-void pignoufs_cp(const char *fsname, const char *dest, const char *src);
-void pignoufs_df(const char *fsname);
-void pignoufs_rm(const char *fsname, const char *dest);
+void pignoufs_df(const char *filename);
+void pignoufs_cp(const char *filename, const char *dest, const char *src);
+void pignoufs_rm(const char *filename, const char *target_file);
+void pignoufs_chmod(const char *filename, const char *target_file, const char *mode);
+void pignoufs_cat(const char *filename, const char *target_file);
 
+
+void handle_sigint(int sig);
+void pignoufs_lock(const char *filename, const char *target_file, const char mode, int bloquant);
 
 #endif // PIGNOUFS_H
