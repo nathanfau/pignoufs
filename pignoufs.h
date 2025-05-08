@@ -63,6 +63,9 @@ typedef struct {
 int pignoufs_open_fs(pignoufs_fs *fs, const char *filename);
 void pignoufs_close_fs(pignoufs_fs *fs);
 void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, pignoufs_fs *fs, int bloc_a_liberer);
+int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve);
+uint32_t chercher_bloc_data(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int bloc_index);
+void ajouter_bloc_a_inode(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int index_libre);
 void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs);
 void afficher_superbloc(const char *filename);
 int trouver_bloc_libre(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc);
@@ -72,7 +75,7 @@ void pignoufs_cp(const char *fsname, const char *dest, const char *src);
 void pignoufs_rm(const char *filename, const char *target);
 void pignoufs_chmod(const char *fsname, const char *filename, const char *mode);
 void pignoufs_cat(const char *fsname, const char *filename);
-
+void pignoufs_add(const char *fsname, const char *src, const char *dest);
 
 void handle_sigint(int sig);
 void pignoufs_lock(const char *fsname, const char *target, const char *mode);
