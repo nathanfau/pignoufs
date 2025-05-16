@@ -45,25 +45,25 @@ int main(int argc, char *argv[]) {
         const char *target = argv[3];
         pignoufs_rm(filename, target);
     }
-    else if (strcmp(commande, "chmod") == 0 && argc >= 5) {
-        const char *target = argv[3];
-        const char *mode = argv[4];
-        pignoufs_chmod(filename, target, mode);
-    }   
-    else if (strcmp(commande, "cat") == 0 && argc >= 4) {
-        const char *target = argv[3];
-        pignoufs_cat(filename, target);
-    }    
     else if (strcmp(commande, "lock") == 0 && argc >= 4) {
         const char *target = argv[3];
         const char mode = (argc > 4) ? argv[4][0] : 'r'; // PAR DEFAUT 'r'
         pignoufs_lock(filename, target, mode, 1);
     }
-    /*else if (strcmp(commande, "lock") == 0 && argc >= 4) {
+    else if (strcmp(commande, "chmod") == 0 && argc >= 4) {
         const char *target = argv[3];
-        const char *mode = (argc > 4) ? argv[4] : "r"; // PAR DEFAUT 'r'
-        pignoufs_lock(filename, target, mode);
-    }*/
+        const char *mode = argv[4];
+        pignoufs_chmod(filename, target, mode);
+    }
+    else if (strcmp(commande, "cat") == 0 && argc >= 4) {
+        const char *target = argv[3];
+        pignoufs_cat(filename, target);
+    }
+    else if (strcmp(commande, "add") == 0 && argc >= 5) {
+        const char *src = argv[3];
+        const char *dest = argv[4];
+        pignoufs_add(filename, src, dest);
+    }
     else {
         printf("Commande inconnue : %s\n", commande);
         return 1;

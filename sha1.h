@@ -24,6 +24,6 @@ void calculer_sha1_bloc(pignoufs_bloc *bloc);
 // Prototype de la fonction de vérification du SHA-1 pour un bloc de données
 int verifier_sha1_bloc(const pignoufs_bloc *bloc);
 
-int verif_sha1_inode(int fd, pignoufs_superbloc superbloc, const pignoufs_inode *inode);
+void calculer_sha1_superbloc(pignoufs_superbloc *sb);
 
 #endif // SHA1_H

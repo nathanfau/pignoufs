@@ -36,19 +36,26 @@ exemple: $(TARGET)
 	@echo " "
 	./pignoufs cp conteneur.fs //test_simple_copie //test_simple
 	@echo " "
+	./pignoufs cat conteneur.fs //test_simple
+	@echo " "
 	./pignoufs ls conteneur.fs
 	@echo " "
 	./pignoufs df conteneur.fs
 	@echo " "
 	./pignoufs afficher_superbloc conteneur.fs
 	@echo " "
-	./pignoufs rm conteneur.fs //test_simple_copie
+	./pignoufs rm conteneur.fs //test_simple
 	@echo " "
 	./pignoufs ls conteneur.fs
 	@echo " "
-	./pignoufs chmod conteneur.fs //test_simple +r
+	./pignoufs chmod conteneur.fs //test_simple_copie -w
 	@echo " "
-	@echo "./pignoufs cat conteneur.fs //test_simple"
-#marche mais ca prend bcp de place donc j'enlève
+	./pignoufs add conteneur.fs test_add.txt //test_simple_copie
+	@echo " "
+	./pignoufs chmod conteneur.fs //test_simple_copie +w
+	@echo " "
+	./pignoufs add conteneur.fs test_add.txt //test_simple_copie
+	@echo " "
+	./pignoufs cat conteneur.fs //test_simple_copie
 	@echo " "
 	@echo "\nPENSER A MAKE CLEAN (surtout avant de push) CAR LES FICHIER CREES POUR LE TEST SONT UN PEU LOURDS"
