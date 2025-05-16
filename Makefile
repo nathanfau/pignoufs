@@ -32,11 +32,9 @@ exemple: $(TARGET)
 	@echo "ECHO ------- fichier_indirection_simple.bin fichier_indirection_double.bin"
 	./pignoufs mkfs conteneur.fs 20 6000
 	@echo " "
-	./pignoufs cp conteneur.fs //test_simple test_pignoufs.txt
+	./pignoufs cp conteneur.fs test_pignoufs.txt //test_simple
 	@echo " "
-	./pignoufs cp conteneur.fs //test_simple_copie //test_simple
-	@echo " "
-	./pignoufs cat conteneur.fs //test_simple
+	./pignoufs cp conteneur.fs //test_simple //test_simple_copie
 	@echo " "
 	./pignoufs ls conteneur.fs
 	@echo " "
@@ -55,7 +53,5 @@ exemple: $(TARGET)
 	./pignoufs chmod conteneur.fs //test_simple_copie +w
 	@echo " "
 	./pignoufs add conteneur.fs test_add.txt //test_simple_copie
-	@echo " "
-	./pignoufs cat conteneur.fs //test_simple_copie
 	@echo " "
 	@echo "\nPENSER A MAKE CLEAN (surtout avant de push) CAR LES FICHIER CREES POUR LE TEST SONT UN PEU LOURDS"

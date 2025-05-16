@@ -60,24 +60,24 @@ typedef struct {
     void *data; 
 } pignoufs_fs;
 
-int pignoufs_open_fs(pignoufs_fs *fs, const char *filename);
+int pignoufs_open_fs(pignoufs_fs *fs, const char *fsname);
 void pignoufs_close_fs(pignoufs_fs *fs);
 void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, pignoufs_fs *fs, int bloc_a_liberer);
-int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve);
+int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve);
 uint32_t chercher_bloc_data(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int bloc_index);
 void ajouter_bloc_a_inode(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int index_libre);
-void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs);
-void afficher_superbloc(const char *filename);
+void pignoufs_mkfs(const char *fsname, int nb_inodes, int nb_blocs);
+void afficher_superbloc(const char *fsname);
 int trouver_bloc_libre(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc);
-void pignoufs_ls(const char *filename, const char *target_file);
-void pignoufs_df(const char *filename);
-void pignoufs_cp(const char *filename, const char *dest, const char *src);
-void pignoufs_rm(const char *filename, const char *target_file);
-void pignoufs_chmod(const char *filename, const char *target_file, const char *mode);
-void pignoufs_cat(const char *filename, const char *target_file);
+void pignoufs_ls(const char *fsname);
+void pignoufs_df(const char *fsname);
+void pignoufs_cp(const char *fsname, const char *src, const char *dest);
+void pignoufs_rm(const char *fsname, const char *target_file);
+void pignoufs_chmod(const char *fsname, const char *target_file, const char *mode);
+void pignoufs_cat(const char *fsname, const char *target_file);
 void pignoufs_add(const char *fsname, const char *src, const char *dest);
 
 void handle_sigint(int sig);
-void pignoufs_lock(const char *filename, const char *target_file, const char mode, int bloquant);
+void pignoufs_lock(const char *fsname, const char *target_file, const char mode, int bloquant);
 
 #endif // PIGNOUFS_H

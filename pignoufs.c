@@ -12,8 +12,8 @@
 #include <sys/wait.h>
 #include <signal.h>
 
-int pignoufs_open_fs(pignoufs_fs *fs, const char *filename) {
-    fs->fd = open(filename, O_RDWR);
+int pignoufs_open_fs(pignoufs_fs *fs, const char *fsname) {
+    fs->fd = open(fsname, O_RDWR);
     if (fs->fd == -1) {
         perror("Erreur ouverture fichier");
         return -1;
@@ -91,7 +91,7 @@ void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, p
 
 // sotck le résultat dans inode_trouve et bloc_inode_trouve
 // Un appel à cette fonction requiert un fs déjà ouvert
-int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve) {
+int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve) {
 
     // Récupère infos superbloc
     pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs->data;
@@ -110,7 +110,7 @@ int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode
         pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
         if (!(d->flags & 1)) continue;
 
-        if (strcmp(d->nom, filename) == 0) {
+        if (strcmp(d->nom, fsname) == 0) {
             *inode_trouve = d;
             *bloc_inode_trouve = b;
             return 0;
@@ -120,8 +120,8 @@ int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode
     return -1;
 }
 // MKFS -- CREE LE CONTENEUR ET L'INITIALISE
-void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs_a) {
-    int fd = open(filename, O_CREAT | O_RDWR | O_TRUNC, 0666);
+void pignoufs_mkfs(const char *fsname, int nb_inodes, int nb_blocs_a) {
+    int fd = open(fsname, O_CREAT | O_RDWR | O_TRUNC, 0666);
     if (fd == -1) {
         perror("Erreur création fichier");
         exit(EXIT_FAILURE);
@@ -227,13 +227,13 @@ void pignoufs_mkfs(const char *filename, int nb_inodes, int nb_blocs_a) {
     munmap(data, taille_fichier);
     close(fd);
 
-    printf("Système de fichiers initialisé : %s\n", filename);
+    printf("Système de fichiers initialisé : %s\n", fsname);
 }
 
 // COMME SON NOM L'INDIQUE
-void afficher_superbloc(const char *filename) {
+void afficher_superbloc(const char *fsname) {
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur ouverture conteneur dans afficher_superbloc\n");
         return;
     }
@@ -252,9 +252,9 @@ void afficher_superbloc(const char *filename) {
 }
 
 // LS -- LISTE LES FICHIERS DANS MON CONETENUR (option à implémenter)
-void pignoufs_ls(const char *filename, const char *target_file) {
+void pignoufs_ls(const char *fsname) {
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur ouverture conteneur dans ls\n");
         return;
     }
@@ -281,7 +281,7 @@ void pignoufs_ls(const char *filename, const char *target_file) {
         perror("Erreur verrou lecture inode");
     }
 
-    printf("Liste des fichiers présents dans le conteneur %s:\n", filename);
+    printf("Liste des fichiers présents dans le conteneur %s:\n", fsname);
 
     for (int i = 0; i < nb_blocs_inodes; i++) {
         pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
@@ -296,18 +296,16 @@ void pignoufs_ls(const char *filename, const char *target_file) {
         if ((inode->flags & 1) == 0) {
             continue;
         }
-
         // LIRE INFOS DE L'INODE
-        if (target_file == NULL || strcmp(inode->nom, target_file) == 0) {
-            printf("%s",inode->nom);
-            //printf("Nom        : %s\n", inode->nom);
-            //printf("Taille     : %d octets\n", inode->taille);
-            //printf("Flags      : 0x%08X\n", inode->flags);
-            //printf("Création   : %ld\n", (long)inode->creation);
-            //printf("Accès      : %ld\n", (long)inode->acces);
-            //printf("Modification : %ld\n", (long)inode->modification);
-            printf("\n");
-        }
+        printf("%s",inode->nom);
+        //printf("Nom        : %s\n", inode->nom);
+        //printf("Taille     : %d octets\n", inode->taille);
+        //printf("Flags      : 0x%08X\n", inode->flags);
+        //printf("Création   : %ld\n", (long)inode->creation);
+        //printf("Accès      : %ld\n", (long)inode->acces);
+        //printf("Modification : %ld\n", (long)inode->modification);
+        printf("\n");
+        
     }
     
     fl.l_type = F_UNLCK;
@@ -319,9 +317,9 @@ void pignoufs_ls(const char *filename, const char *target_file) {
 }
 
 // FOCNTION DF -- RENVOIE LE NOMBRE DE BLOCS DE 4Kio LIBRE = nb_b_l dans superbloc
-void pignoufs_df(const char *filename) {
+void pignoufs_df(const char *fsname) {
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur ouverture conteneur dans df\n");
         return;
     }
@@ -334,7 +332,7 @@ void pignoufs_df(const char *filename) {
 }
 
 // CP --  fait copie interne et externe et l'indirection
-void pignoufs_cp(const char *filename, const char *dest, const char *src) {   
+void pignoufs_cp(const char *fsname, const char *src, const char *dest) {   
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(dest, "//", 2) != 0) {
         fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
@@ -360,7 +358,7 @@ void pignoufs_cp(const char *filename, const char *dest, const char *src) {
     }
 
     // APPEL A NOTRE FONCTION D4OUVERTURE
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur ouverture conteneur\n");
         if (fd_src != -1) close(fd_src);
         return;
@@ -406,7 +404,7 @@ void pignoufs_cp(const char *filename, const char *dest, const char *src) {
             pignoufs_close_fs(&fs);
             return;
         }
-        pignoufs_lock(filename, src, 'r', 0);
+        pignoufs_lock(fsname, src, 'r', 0);
     } 
     // SI LE FICHIER EST EXTERNE ON TROUVE NOS INFOS AVEC STAT ST
     else {
@@ -689,9 +687,9 @@ void pignoufs_cp(const char *filename, const char *dest, const char *src) {
 }
 
 // RM -- vide l'inode et les blocs utilisés et met a jour le nitmap et le superbloc
-void pignoufs_rm(const char *filename, const char *target_file) {
+void pignoufs_rm(const char *fsname, const char *target_file) {
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur : ouverture conteneur dans rm\n");
         return;
     }
@@ -735,7 +733,7 @@ void pignoufs_rm(const char *filename, const char *target_file) {
         return;
     }
 
-    pignoufs_lock(filename, target_file, 'w', 0);
+    pignoufs_lock(fsname, target_file, 'w', 0);
 
     // ON VIDE LES 900 BLOCS DU CHAMP BLOC DE L'INODE
     for (int j = 0; j < 900; j++) {
@@ -790,7 +788,7 @@ void pignoufs_rm(const char *filename, const char *target_file) {
     printf("Fichier '%s' supprimé.\n", target_file);
 }
 
-void pignoufs_chmod(const char *filename, const char *target_file, const char *mode) {
+void pignoufs_chmod(const char *fsname, const char *target_file, const char *mode) {
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(target_file, "//", 2) != 0) {
         fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
@@ -804,7 +802,7 @@ void pignoufs_chmod(const char *filename, const char *target_file, const char *m
     }
     
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur : ouverture conteneur dans chmod\n");
         return;
     }
@@ -842,7 +840,7 @@ void pignoufs_chmod(const char *filename, const char *target_file, const char *m
         return;
     }
 
-    pignoufs_lock(filename, target_file, 'w', 0);
+    pignoufs_lock(fsname, target_file, 'w', 0);
 
     int bit_to_change = 1;
     if (mode[1] == 'w') {
@@ -869,7 +867,7 @@ void pignoufs_chmod(const char *filename, const char *target_file, const char *m
     printf("Droits du fichier '%s' modifiés.\n", target_file);
 }
 
-void pignoufs_cat(const char *filename, const char *target_file) {
+void pignoufs_cat(const char *fsname, const char *target_file) {
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(target_file, "//", 2) != 0) {
         fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
@@ -877,7 +875,7 @@ void pignoufs_cat(const char *filename, const char *target_file) {
     }
     
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         fprintf(stderr, "Erreur : ouverture conteneur dans chmod\n");
         return;
     }
@@ -915,7 +913,7 @@ void pignoufs_cat(const char *filename, const char *target_file) {
         return;
     }
 
-    pignoufs_lock(filename, target_file, 'r', 0);
+    pignoufs_lock(fsname, target_file, 'r', 0);
 
     // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
     if (!(inode->flags & (1 << 1))) {
@@ -1028,14 +1026,14 @@ void pignoufs_cat(const char *filename, const char *target_file) {
 
 // VARIABLE GLOBALE POUR STOCKER LE NOM DU FS A UTILISER DANS LE SIGNAL HANDLER
 static int fd_lock;
-static char filename_global[256];
+static char fsname_global[256];
 
 // FONCTION DE GESTION DU SIGNAL SIGINT POUR DEVERROUILLER LES BLOC
 void handle_sigint(int sig) {
     pid_t mon_pid = getpid(); // RÉCUPÈRE LE PID DU PROCESSUS ACTUEL
 
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename_global) != 0) {
+    if (pignoufs_open_fs(&fs, fsname_global) != 0) {
         perror("Erreur ouverture fs dans handle_singint");
         return;
     }
@@ -1123,13 +1121,13 @@ void handle_sigint(int sig) {
     }
 }
 
-void pignoufs_lock(const char *filename, const char *target_file, const char mode, int bloquant) {
-    strncpy(filename_global, filename, sizeof(filename_global) - 1);
-    filename_global[sizeof(filename_global) - 1] = '\0';
+void pignoufs_lock(const char *fsname, const char *target_file, const char mode, int bloquant) {
+    strncpy(fsname_global, fsname, sizeof(fsname_global) - 1);
+    fsname_global[sizeof(fsname_global) - 1] = '\0';
     signal(SIGINT, handle_sigint);
 
     pignoufs_fs fs;
-    if (pignoufs_open_fs(&fs, filename) != 0) {
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
         perror("Erreur ouverture fs dans lock");
         return;
     }

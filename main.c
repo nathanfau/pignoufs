@@ -10,7 +10,7 @@ int main(int argc, char *argv[]) {
     }
 
     const char *commande = argv[1];
-    const char *filename = argv[2];
+    const char *fsname = argv[2];
 
     if (strcmp(commande, "mkfs") == 0) {
         if (argc != 5) {
@@ -21,48 +21,47 @@ int main(int argc, char *argv[]) {
         int nb_blocs = atoi(argv[4]);
 
         // Crée le conteneur
-        pignoufs_mkfs(filename, nb_inodes, nb_blocs);
+        pignoufs_mkfs(fsname, nb_inodes, nb_blocs);
 
         // Affiche le superbloc directement
-        afficher_superbloc(filename);
+        afficher_superbloc(fsname);
     }
     else if (strcmp(commande, "ls") == 0) {
-        const char *target_file = (argc > 3) ? argv[3] : NULL;
-        pignoufs_ls(filename, target_file);
+        pignoufs_ls(fsname);
     }
     else if (strcmp(commande, "afficher_superbloc") == 0) {
-        afficher_superbloc(filename);
+        afficher_superbloc(fsname);
     }
     else if (strcmp(commande, "cp") == 0 && argc >= 5) {
-        const char *dest = argv[3];
-        const char *src = argv[4];
-        pignoufs_cp(filename, dest, src);
+        const char *src = argv[3];
+        const char *dest = argv[4];
+        pignoufs_cp(fsname, src, dest);
     }
     else if (strcmp(commande, "df") == 0) {
-        pignoufs_df(filename);
+        pignoufs_df(fsname);
     }
     else if (strcmp(commande, "rm") == 0 && argc >= 4) {
         const char *target = argv[3];
-        pignoufs_rm(filename, target);
+        pignoufs_rm(fsname, target);
     }
     else if (strcmp(commande, "lock") == 0 && argc >= 4) {
         const char *target = argv[3];
         const char mode = (argc > 4) ? argv[4][0] : 'r'; // PAR DEFAUT 'r'
-        pignoufs_lock(filename, target, mode, 1);
+        pignoufs_lock(fsname, target, mode, 1);
     }
     else if (strcmp(commande, "chmod") == 0 && argc >= 4) {
         const char *target = argv[3];
         const char *mode = argv[4];
-        pignoufs_chmod(filename, target, mode);
+        pignoufs_chmod(fsname, target, mode);
     }
     else if (strcmp(commande, "cat") == 0 && argc >= 4) {
         const char *target = argv[3];
-        pignoufs_cat(filename, target);
+        pignoufs_cat(fsname, target);
     }
     else if (strcmp(commande, "add") == 0 && argc >= 5) {
         const char *src = argv[3];
         const char *dest = argv[4];
-        pignoufs_add(filename, src, dest);
+        pignoufs_add(fsname, src, dest);
     }
     else {
         printf("Commande inconnue : %s\n", commande);
