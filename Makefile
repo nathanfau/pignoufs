@@ -4,6 +4,8 @@ CCFLAGS = -g -Wall -Wextra -std=gnu11
 
 OBJS = main.o $(TARGET).o sha1.o
 
+.PHONY: all clean sha1 exemple
+
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
@@ -28,32 +30,5 @@ fichier_indirection_simple.bin:
 fichier_indirection_double.bin:
 	dd if=/dev/urandom of=$@ bs=1M count=8
 
-exemple: $(TARGET) 
-	@echo "ECHO ------- fichier_indirection_simple.bin fichier_indirection_double.bin"
-	./pignoufs mkfs conteneur.fs 20 6000
-	@echo " "
-	./pignoufs cp conteneur.fs test_pignoufs.txt //test_simple
-	@echo " "
-	./pignoufs cp conteneur.fs //test_simple //test_simple_copie
-	@echo " "
-	./pignoufs ls conteneur.fs
-	@echo " "
-	./pignoufs df conteneur.fs
-	@echo " "
-	./pignoufs afficher_superbloc conteneur.fs
-	@echo " "
-	./pignoufs rm conteneur.fs //test_simple
-	@echo " "
-	./pignoufs ls conteneur.fs
-	@echo " "
-	./pignoufs chmod conteneur.fs //test_simple_copie -w
-	@echo " "
-	./pignoufs add conteneur.fs test_add.txt //test_simple_copie
-	@echo " "
-	./pignoufs chmod conteneur.fs //test_simple_copie +w
-	@echo " "
-	./pignoufs add conteneur.fs test_add.txt //test_simple_copie
-	@echo " "
-	./pignoufs addinput conteneur.fs //test_simple_copie
-	@echo " "
-	@echo "\nPENSER A MAKE CLEAN (surtout avant de push) CAR LES FICHIER CREES POUR LE TEST SONT UN PEU LOURDS"
+exemple: $(TARGET)
+	@./test_exemple.sh

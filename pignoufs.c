@@ -90,7 +90,7 @@ void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, p
 }
 
 // sotck le résultat dans inode_trouve et bloc_inode_trouve
-// Un appel à cette fonction requiert un fs déjà ouvert
+// retourne -1 si si le fichier n'existe pas, 0 si on l'a trouvé
 int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve) {
 
     // Récupère infos superbloc
@@ -125,22 +125,25 @@ int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode
 // Renvoie 0 si le fichier a été trouvé, 1 s'il a été créé, -1 en cas d'erreur
 int chercher_creer_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_file, pignoufs_bloc **bloc_inode_file) {
     // CHERCHE UNE INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
-    int inode_dest_index = -1;
-    pignoufs_inode_data *inode_dest = NULL;
-    pignoufs_bloc *bloc_inode_dest = NULL;
-    int inode_found_or_created = chercher_inode_par_nom(fs, filename, &inode_dest, &bloc_inode_dest);
+    pignoufs_inode_data *inode_res = NULL;
+    pignoufs_bloc *bloc_inode_res = NULL;
+    int inode_found_or_created = chercher_inode_par_nom(fs, filename, &inode_res, &bloc_inode_res);
 
-    // Récupère infos superbloc
-    pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs->data;
-    int nb_blocs_total = superbloc->nb_b;
-    int nb_blocs_inodes = superbloc->nb_i;
-    int nb_blocs_allouables = superbloc->nb_a;
-    int nb_blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
-    int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
-    int premier_inode_bloc = 1 + nb_blocs_bitmap;
 
     // cas où l'inode n'existe pas encore, on la crée
     if (inode_found_or_created == -1) {
+        int inode_res_index = -1;
+
+        // Récupère infos superbloc
+        pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs->data;
+        int nb_blocs_total = superbloc->nb_b;
+        int nb_blocs_inodes = superbloc->nb_i;
+        int nb_blocs_allouables = superbloc->nb_a;
+        int nb_blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+        int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
+        int premier_inode_bloc = 1 + nb_blocs_bitmap;
+
+
         for (int i = 0; i < nb_blocs_inodes; i++) {
             pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs->data + (premier_inode_bloc + i) * BLOCK_SIZE);
             if (b->type != TYPE_INODE){
@@ -148,29 +151,31 @@ int chercher_creer_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs
             }
             pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
             if (!(d->flags & 1)) {
-                inode_dest = d;
-                memset(inode_dest, 0, sizeof(pignoufs_inode_data));
-                inode_dest_index = i;
-                bloc_inode_dest = (pignoufs_bloc *)((char *)fs->data + (premier_inode_bloc + inode_dest_index) * BLOCK_SIZE);
+                inode_res = d;
+                memset(inode_res, 0, sizeof(pignoufs_inode_data));
+                inode_res_index = i;
+                bloc_inode_res = (pignoufs_bloc *)((char *)fs->data + (premier_inode_bloc + inode_res_index) * BLOCK_SIZE);
                 break;
             }
         }
-        if (!inode_dest) {
+        if (!inode_res) {
             fprintf(stderr, "Erreur : aucune inode libre.\n");
             return -1;
         }
 
         // ON REMPLIT NOTRE INODE AVEC LES BONNES INFOS
-        inode_dest->flags = 1 | (1 << 1) | (1 << 2);
-        inode_dest->taille = 0;
-        inode_dest->creation = time(NULL);
-        strncpy(inode_dest->nom, filename, 255);
-        inode_dest->nom[255] = '\0';
-    }
-    inode_dest->acces = inode_dest->creation;
+        inode_res->flags = 1 | (1 << 1) | (1 << 2);
+        inode_res->taille = 0;
+        inode_res->creation = time(NULL);
+        strncpy(inode_res->nom, filename, 255);
+        inode_res->nom[255] = '\0';
 
-    *inode_file = inode_dest;
-    *bloc_inode_file = bloc_inode_dest;
+        inode_found_or_created = 1;
+    }
+    inode_res->acces = time(NULL);
+
+    *inode_file = inode_res;
+    *bloc_inode_file = bloc_inode_res;
 
     return inode_found_or_created;
 }
@@ -1551,7 +1556,7 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
         
     }
 
-    superbloc->nb_f += (1 - inode_found_or_created);
+    superbloc->nb_f += inode_found_or_created;
 
     calculer_sha1_superbloc(superbloc); 
     for (int i=0; i<nb_blocs_bitmap; i++){
