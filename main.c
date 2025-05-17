@@ -27,7 +27,11 @@ int main(int argc, char *argv[]) {
         afficher_superbloc(fsname);
     }
     else if (strcmp(commande, "ls") == 0) {
-        pignoufs_ls(fsname);
+        int info_l = 0;
+        if (argc >= 4 && strcmp(argv[3], "-l") == 0) {
+            info_l = 1;
+        }
+        pignoufs_ls(fsname, info_l);
     }
     else if (strcmp(commande, "afficher_superbloc") == 0) {
         afficher_superbloc(fsname);
@@ -47,7 +51,7 @@ int main(int argc, char *argv[]) {
     else if (strcmp(commande, "lock") == 0 && argc >= 4) {
         const char *target = argv[3];
         const char mode = (argc > 4) ? argv[4][0] : 'r'; // PAR DEFAUT 'r'
-        pignoufs_lock(fsname, target, mode, 1);
+        pignoufs_lock(fsname, target, mode, 1, 1);
     }
     else if (strcmp(commande, "chmod") == 0 && argc >= 4) {
         const char *target = argv[3];
@@ -62,6 +66,20 @@ int main(int argc, char *argv[]) {
         const char *src = argv[3];
         const char *dest = argv[4];
         pignoufs_add(fsname, src, dest);
+    }
+    else if (strcmp(commande, "sha1") == 0) {
+        if (argc < 3) {
+            printf("Usage: %s sha1 <fichier_conteneur> [//nom_fichier]\n", argv[0]);
+            return 1;
+        }
+    
+        const char *target_file = NULL;
+    
+        if (argc >= 4) {
+            target_file = argv[3];
+        }
+    
+        lancer_verification_sha1(fsname, target_file);
     }
     else {
         printf("Commande inconnue : %s\n", commande);

@@ -98,6 +98,17 @@ void calculer_sha1_superbloc(pignoufs_superbloc *sb) {
     sha1((unsigned char *)sb, offsetof(pignoufs_superbloc, sha1), sb->sha1);
 }
 
+int verifier_sha1_superbloc(const pignoufs_superbloc *sb) {
+    uint8_t temp[SHA1_HASH_SIZE];
+    sha1((unsigned char*)sb, offsetof(pignoufs_superbloc, sha1), temp);
+
+    for (int i = 0; i < SHA1_HASH_SIZE; i++) {
+        if (sb->sha1[i] != temp[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 int verifier_sha1_bloc(const pignoufs_bloc *bloc) {
     uint8_t temp[SHA1_HASH_SIZE];
@@ -105,8 +116,77 @@ int verifier_sha1_bloc(const pignoufs_bloc *bloc) {
 
     for (int i = 0; i < SHA1_HASH_SIZE; i++) {
         if (bloc->sha1[i] != temp[i]) {
-            return 0;
+            // Affichage uniquement si différence détectée
+            printf("SHA1 différent trouvé :\n");
+
+            printf("SHA1 stocké   : ");
+            for (int j = 0; j < SHA1_HASH_SIZE; j++) {
+                printf("%02x", bloc->sha1[j]);
+            }
+            printf("\n");
+
+            printf("SHA1 calculé  : ");
+            for (int j = 0; j < SHA1_HASH_SIZE; j++) {
+                printf("%02x", temp[j]);
+            }
+            printf("\n");
+
+            return 1;
         }
     }
-    return 1;
+
+    return 0;
+}
+
+int verifier_sha1_fichier(const pignoufs_fs *fs, const pignoufs_inode_data *inode) {
+    int corrompu = 0;
+    // Vérifie blocs directs
+    for (int i = 0; i < 900; i++) {
+        if (inode->blocs[i] == -1) continue;
+
+        pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs->data + inode->blocs[i] * BLOCK_SIZE);
+        if (verifier_sha1_bloc(bloc)) {
+            corrompu = 1;
+            break;
+        }
+    }
+
+    if(corrompu == 0){
+        // Vérifie blocs indirects (simple ou double)
+        if (inode->bloc_indir != -1) {
+            pignoufs_bloc *bloc_indir = (pignoufs_bloc *)((char *)fs->data + inode->bloc_indir * BLOCK_SIZE);
+
+            if (bloc_indir->type == TYPE_INDIRECTION_SIMPLE) {
+                int *ptrs = (int *)bloc_indir->data;
+                for (int i = 0; i < 1000; i++) {
+                    if (ptrs[i] == -1) continue;
+                    pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs->data + ptrs[i] * BLOCK_SIZE);
+                    if (verifier_sha1_bloc(bloc)) {
+                        corrompu = 1;
+                        break;
+                    }
+                }
+            } 
+            else if (bloc_indir->type == TYPE_INDIRECTION_DOUBLE) {
+                int *ptrs_t7 = (int *)bloc_indir->data;
+                for (int i = 0; i < 1000; i++) {
+                    if (ptrs_t7[i] == -1) continue;
+
+                    pignoufs_bloc *bloc_t6 = (pignoufs_bloc *)((char *)fs->data + ptrs_t7[i] * BLOCK_SIZE);
+                    int *ptrs_t6 = (int *)bloc_t6->data;
+                    for (int j = 0; j < 1000; j++) {
+                        if (ptrs_t6[j] == -1) continue;
+
+                        pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs->data + ptrs_t6[j] * BLOCK_SIZE);
+                        if (verifier_sha1_bloc(bloc)) {
+                            corrompu = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return corrompu;
 }

@@ -60,24 +60,41 @@ typedef struct {
     void *data; 
 } pignoufs_fs;
 
+typedef struct {
+    const char *fsname;
+    const char *target_file;  // NULL pour tout verifier
+} sha1_check_args;
+
+
 int pignoufs_open_fs(pignoufs_fs *fs, const char *fsname);
 void pignoufs_close_fs(pignoufs_fs *fs);
 void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, pignoufs_fs *fs, int bloc_a_liberer);
 int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve);
 uint32_t chercher_bloc_data(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int bloc_index);
 void ajouter_bloc_a_inode(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int index_libre);
-void pignoufs_mkfs(const char *fsname, int nb_inodes, int nb_blocs);
 void afficher_superbloc(const char *fsname);
 int trouver_bloc_libre(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc);
-void pignoufs_ls(const char *fsname);
+void *sha1_verification_routine(void *arg);
+
+void pignoufs_mkfs(const char *fsname, int nb_inodes, int nb_blocs);
+
+void pignoufs_ls(const char *fsname, int info_l);
+
 void pignoufs_df(const char *fsname);
+
 void pignoufs_cp(const char *fsname, const char *src, const char *dest);
+
 void pignoufs_rm(const char *fsname, const char *target_file);
+
 void pignoufs_chmod(const char *fsname, const char *target_file, const char *mode);
+
 void pignoufs_cat(const char *fsname, const char *target_file);
+
 void pignoufs_add(const char *fsname, const char *src, const char *dest);
 
 void handle_sigint(int sig);
-void pignoufs_lock(const char *fsname, const char *target_file, const char mode, int bloquant);
+int pignoufs_lock(const char *fsname, const char *target_file, const char mode, int bloquant, int pausant);
+
+void lancer_verification_sha1(const char *fsname, const char *fichier);
 
 #endif // PIGNOUFS_H
