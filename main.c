@@ -63,6 +63,10 @@ int main(int argc, char *argv[]) {
         const char *dest = argv[4];
         pignoufs_add(fsname, src, dest);
     }
+    else if (strcmp(commande, "addinput") == 0 && argc >= 4) {
+        const char *dest = argv[3];
+        pignoufs_addinput(fsname, dest);
+    }
     else {
         printf("Commande inconnue : %s\n", commande);
         return 1;

@@ -91,7 +91,7 @@ void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, p
 
 // sotck le résultat dans inode_trouve et bloc_inode_trouve
 // Un appel à cette fonction requiert un fs déjà ouvert
-int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve) {
+int chercher_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve) {
 
     // Récupère infos superbloc
     pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs->data;
@@ -110,7 +110,7 @@ int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_d
         pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
         if (!(d->flags & 1)) continue;
 
-        if (strcmp(d->nom, fsname) == 0) {
+        if (strcmp(d->nom, filename) == 0) {
             *inode_trouve = d;
             *bloc_inode_trouve = b;
             return 0;
@@ -119,6 +119,63 @@ int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_d
 
     return -1;
 }
+
+
+// Comme la fonction précédente, mais crée l'inode si elle n'existe pas. 
+// Renvoie 0 si le fichier a été trouvé, 1 s'il a été créé, -1 en cas d'erreur
+int chercher_creer_inode_par_nom(pignoufs_fs *fs, const char *filename, pignoufs_inode_data **inode_file, pignoufs_bloc **bloc_inode_file) {
+    // CHERCHE UNE INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
+    int inode_dest_index = -1;
+    pignoufs_inode_data *inode_dest = NULL;
+    pignoufs_bloc *bloc_inode_dest = NULL;
+    int inode_found_or_created = chercher_inode_par_nom(fs, filename, &inode_dest, &bloc_inode_dest);
+
+    // Récupère infos superbloc
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs->data;
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int nb_blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+    int nb_blocs_bitmap = nb_blocs_total - nb_blocs_utilises;
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
+
+    // cas où l'inode n'existe pas encore, on la crée
+    if (inode_found_or_created == -1) {
+        for (int i = 0; i < nb_blocs_inodes; i++) {
+            pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs->data + (premier_inode_bloc + i) * BLOCK_SIZE);
+            if (b->type != TYPE_INODE){
+                continue;
+            }
+            pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+            if (!(d->flags & 1)) {
+                inode_dest = d;
+                memset(inode_dest, 0, sizeof(pignoufs_inode_data));
+                inode_dest_index = i;
+                bloc_inode_dest = (pignoufs_bloc *)((char *)fs->data + (premier_inode_bloc + inode_dest_index) * BLOCK_SIZE);
+                break;
+            }
+        }
+        if (!inode_dest) {
+            fprintf(stderr, "Erreur : aucune inode libre.\n");
+            return -1;
+        }
+
+        // ON REMPLIT NOTRE INODE AVEC LES BONNES INFOS
+        inode_dest->flags = 1 | (1 << 1) | (1 << 2);
+        inode_dest->taille = 0;
+        inode_dest->creation = time(NULL);
+        strncpy(inode_dest->nom, filename, 255);
+        inode_dest->nom[255] = '\0';
+    }
+    inode_dest->acces = inode_dest->creation;
+
+    *inode_file = inode_dest;
+    *bloc_inode_file = bloc_inode_dest;
+
+    return inode_found_or_created;
+}
+
+
 // MKFS -- CREE LE CONTENEUR ET L'INITIALISE
 void pignoufs_mkfs(const char *fsname, int nb_inodes, int nb_blocs_a) {
     int fd = open(fsname, O_CREAT | O_RDWR | O_TRUNC, 0666);
@@ -1220,33 +1277,32 @@ void pignoufs_lock(const char *fsname, const char *target_file, const char mode,
 }
 
 
-void pignoufs_add(const char *fsname, const char *src, const char *dest) {
-    // VERIFICATION NOM FICHIER DEST
-    if (strncmp(dest, "//", 2) != 0) {
-        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
-        return;
-    }
+int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_dest, pignoufs_bloc *bloc_inode_dest, int inode_found_or_created) {
+    // added est la valeur de retour : 0 pour un échec, 1 pour un succès
+    int added = 0;    
 
-    int fd_src = -1;
     void *data_src = NULL;
-    pignoufs_fs fs;
     int taille_src = 0;
 
-    fd_src = open(src, O_RDONLY);
-    if (fd_src == -1) {
-        perror("Erreur ouverture fichier source");
-        return;
+    // LE FICHIER EST EXTERNE, ON TROUVE NOS INFOS AVEC STAT ST    
+    struct stat st;
+    if (fstat(fd_src, &st) != 0) {
+        perror("Erreur stat fichier source");
+        pignoufs_close_fs(fs);
+        close(fd_src);
+        return added;
     }
-
-    // APPEL A NOTRE FONCTION D'OUVERTURE
-    if (pignoufs_open_fs(&fs, fsname) != 0) {
-        fprintf(stderr, "Erreur ouverture conteneur\n");
-        if (fd_src != -1) close(fd_src);
-        return;
+    taille_src = st.st_size;
+    data_src = mmap(NULL, taille_src, PROT_READ, MAP_PRIVATE, fd_src, 0);
+    if (data_src == MAP_FAILED) {
+        perror("Erreur mmap fichier source");
+        pignoufs_close_fs(fs);
+        close(fd_src);
+        return added;
     }
-
+    
     // ON RECUPERE LES INFOS DU SUPERBLOC
-    pignoufs_superbloc *superbloc = (pignoufs_superbloc *) fs.data;
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *) fs->data;
 
     // CALCUL DES INDEX (premier bitmap, premier inode etc) DE NOTRE FS
     int nb_blocs_superbloc = superbloc->nb_b;
@@ -1257,84 +1313,6 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
 
     int premier_inode_bloc = 1 + nb_blocs_bitmap;
 
-    // LE FICHIER EST EXTERNE, ON TROUVE NOS INFOS AVEC STAT ST    
-    struct stat st;
-    if (fstat(fd_src, &st) != 0) {
-        perror("Erreur stat fichier source");
-        pignoufs_close_fs(&fs);
-        close(fd_src);
-        return;
-    }
-    taille_src = st.st_size;
-    data_src = mmap(NULL, taille_src, PROT_READ, MAP_PRIVATE, fd_src, 0);
-    if (data_src == MAP_FAILED) {
-        perror("Erreur mmap fichier source");
-        pignoufs_close_fs(&fs);
-        close(fd_src);
-        return;
-    }
-    
-    // DIVERGER A PARTIR D'ICI
-    
-    /* Etape 1 : chercher si le fichier existe déjà
-    Si ce n'est pas le cas, on crée son inode
-    */
-
-    // CHERCHE UNE INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
-    int inode_dest_index = -1;
-    pignoufs_inode_data *inode_dest = NULL;
-    pignoufs_bloc *bloc_inode_dest = NULL;
-    int inode_found = chercher_inode_par_nom(&fs, dest, &inode_dest, &bloc_inode_dest);
-
-    // cas où l'inode n'existe pas encore, on la crée
-    if (inode_found == -1) {
-        for (int i = 0; i < nb_blocs_inodes; i++) {
-            pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
-            if (b->type != TYPE_INODE){
-                continue;
-            }
-            pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
-            if (!(d->flags & 1)) {
-                inode_dest = d;
-                memset(inode_dest, 0, sizeof(pignoufs_inode_data));
-                inode_dest_index = i;
-                bloc_inode_dest = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + inode_dest_index) * BLOCK_SIZE);
-                break;
-            }
-        }
-        if (!inode_dest) {
-            fprintf(stderr, "Erreur : aucune inode libre.\n");
-            goto fin_add;
-        }
-
-        // ON REMPLIT NOTRE INODE AVEC LES BONNES INFOS
-        inode_dest->flags = 1 | (1 << 1) | (1 << 2);
-        inode_dest->taille = 0;
-        inode_dest->creation = time(NULL);
-        strncpy(inode_dest->nom, dest, 255);
-        inode_dest->nom[255] = '\0';
-    }
-    inode_dest->acces = inode_dest->creation;
-
-    // Vérifier les droits sur le fichier dest (écriture, verrou, etc.)
-    //    - Si droits insuffisants ou verrou, sortir proprement
-    // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
-    if (!(inode_dest->flags & (1 << 2))) {
-        fprintf(stderr, "Erreur : impossible d'écrire dans le fichier (pas de droit d'écriture).\n");
-        goto fin_add;
-    }
-
-    // ON VERIFIE QUE LE BLOC N'EST PAS VERROUILLE EN LECTURE
-    if (inode_dest->flags & (1 << 3)) {
-        fprintf(stderr, "Erreur : fichier verrouillé en lecture.\n");
-        goto fin_add;
-    }
-    
-    // ON VERIFIE QUE LE BLOC N'EST PAS VERROUILLE EN ECRITURE
-    if (inode_dest->flags & (1 << 4)) {
-        fprintf(stderr, "Erreur : fichier verrouillé en écriture.\n");
-        goto fin_add;
-    }
 
     // ON POSE UN VERROU D'ECRITURE
     inode_dest->flags |= (1 << 4);  // verrou ecriture
@@ -1380,13 +1358,13 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
     // On vérifie que le fichier final respectera les limites de tailles
     if (nb_blocs_t7_total==1 && nb_blocs_t6_total >= 1000){
         fprintf(stderr, "Erreur : ficheir trop volumineux.\n");
-        goto fin_add;
+        goto fin_add_data;
     }
 
     // On vérifie qu'on a assez de blocs 
     if (nb_blocs_a_creer > superbloc->nb_l) {
         fprintf(stderr, "Erreur : pas assez de blocs libres.\n");
-        goto fin_add;
+        goto fin_add_data;
     }
 
 
@@ -1394,10 +1372,10 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
     pignoufs_bloc **bitmap_blocs = malloc(nb_blocs_bitmap * sizeof(pignoufs_bloc *));
     if (!bitmap_blocs) {
         fprintf(stderr, "Erreur malloc bitmap_blocs\n");
-        goto fin_add;
+        goto fin_add_data;
     }
     for (int i = 0; i < nb_blocs_bitmap; i++) {
-        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs.data + (1 + i) * BLOCK_SIZE);
+        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs->data + (1 + i) * BLOCK_SIZE);
     }
 
     inode_dest->taille += taille_src;
@@ -1411,7 +1389,7 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
 
     // récupérer le dernier bloc à remplir dans dernier_bloc
     if (index_dernier_bloc < 900) {
-        dernier_bloc = (pignoufs_bloc *)((char *)fs.data + (inode_dest->blocs[index_dernier_bloc]) * BLOCK_SIZE);
+        dernier_bloc = (pignoufs_bloc *)((char *)fs->data + (inode_dest->blocs[index_dernier_bloc]) * BLOCK_SIZE);
     } else {
         index_dernier_bloc -= 900;
         int32_t indice_indir_simple;
@@ -1420,16 +1398,16 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
             indice_indir_simple = inode_dest->bloc_indir;
         } else {
             int32_t indice_indir_double = inode_dest->bloc_indir;
-            bloc_indir_double = (pignoufs_bloc *)((char *)fs.data + (indice_indir_double) * BLOCK_SIZE);
+            bloc_indir_double = (pignoufs_bloc *)((char *)fs->data + (indice_indir_double) * BLOCK_SIZE);
     
             indice_indir_simple = *((int32_t*)&(bloc_indir_double->data[(index_dernier_bloc)/1000]));
             index_dernier_bloc %= 1000;
         }
         
-        bloc_indir_simple = (pignoufs_bloc *)((char *)fs.data + (indice_indir_simple) * BLOCK_SIZE);
+        bloc_indir_simple = (pignoufs_bloc *)((char *)fs->data + (indice_indir_simple) * BLOCK_SIZE);
         
         int32_t indice_dernier_bloc = *((int32_t*)&(bloc_indir_simple->data[index_dernier_bloc]));
-        dernier_bloc = (pignoufs_bloc *)((char *)fs.data + (indice_dernier_bloc) * BLOCK_SIZE);
+        dernier_bloc = (pignoufs_bloc *)((char *)fs->data + (indice_dernier_bloc) * BLOCK_SIZE);
     }
 
 
@@ -1447,10 +1425,10 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
         int current_index = trouver_bloc_libre(bitmap_blocs, superbloc);
         if (current_index == -1) {
             fprintf(stderr, "Erreur : plus de blocs libres.\n");
-            goto fin_add;
+            goto fin_add_data;
         }
         // INITIALISE LE BLOC
-        pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs.data + current_index * BLOCK_SIZE);
+        pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs->data + current_index * BLOCK_SIZE);
         memset(current_bloc, 0, sizeof(pignoufs_bloc));
         current_bloc->type = TYPE_DONNEE;
 
@@ -1463,13 +1441,6 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
         octets_ecrits += to_copy;
     }
 
-
-
-
-
-
-
-
     // On initialise le bloc d'indirection double si besoin
     int32_t a7[1000];
     for (int i = 0; i < 1000; i++) a7[i] = -1;
@@ -1477,7 +1448,7 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
         a7[0] = inode_dest->bloc_indir;
     } else if (nb_blocs_t7_actuel == 1) {
         int32_t indice_indir_double = inode_dest->bloc_indir;
-        pignoufs_bloc *bloc_indir_double = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + indice_indir_double) * BLOCK_SIZE);
+        pignoufs_bloc *bloc_indir_double = (pignoufs_bloc *)((char *)fs->data + (premier_inode_bloc + indice_indir_double) * BLOCK_SIZE);
         memcpy(a7, bloc_indir_double->data, sizeof(a7));
     }
 
@@ -1506,10 +1477,10 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
             current_indir_index = trouver_bloc_libre(bitmap_blocs, superbloc);
             if (current_indir_index == -1) {
                 fprintf(stderr, "Erreur : plus de blocs libres.\n");
-                goto fin_add;
+                goto fin_add_data;
             }
 
-            pignoufs_bloc *current_bloc_indir = (pignoufs_bloc *)((char *)fs.data + current_indir_index * BLOCK_SIZE);
+            pignoufs_bloc *current_bloc_indir = (pignoufs_bloc *)((char *)fs->data + current_indir_index * BLOCK_SIZE);
             memset(current_bloc_indir, 0, sizeof(pignoufs_bloc));
             memset(current_bloc_indir->data, -1, sizeof(current_bloc_indir->data));
             current_bloc_indir->type = TYPE_INDIRECTION_SIMPLE;
@@ -1523,11 +1494,11 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
             int current_index = trouver_bloc_libre(bitmap_blocs, superbloc);
             if (current_index == -1) {
                 fprintf(stderr, "Erreur : plus de blocs libres.\n");
-                goto fin_add;
+                goto fin_add_data;
             }
 
             // INITIALISE LE BLOC
-            pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs.data + current_index * BLOCK_SIZE);
+            pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs->data + current_index * BLOCK_SIZE);
             memset(current_bloc, 0, sizeof(pignoufs_bloc));
             current_bloc->type = TYPE_DONNEE;
 
@@ -1565,11 +1536,11 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
             int bloc_t7_index = trouver_bloc_libre(bitmap_blocs, superbloc);
             if (bloc_t7_index == -1) {
                 fprintf(stderr, "Erreur : plus de blocs libres (indirection double).\n");
-                goto fin_add;
+                goto fin_add_data;
             }
 
             // INITIALISE LE BLOC
-            current_bloc = (pignoufs_bloc *)((char *)fs.data + bloc_t7_index * BLOCK_SIZE);
+            current_bloc = (pignoufs_bloc *)((char *)fs->data + bloc_t7_index * BLOCK_SIZE);
             memset(current_bloc, 0, sizeof(pignoufs_bloc));
             current_bloc->type = TYPE_INDIRECTION_DOUBLE;
         }
@@ -1580,7 +1551,7 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
         
     }
 
-    superbloc->nb_f += (1 - inode_found);
+    superbloc->nb_f += (1 - inode_found_or_created);
 
     calculer_sha1_superbloc(superbloc); 
     for (int i=0; i<nb_blocs_bitmap; i++){
@@ -1588,16 +1559,168 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
     }
     calculer_sha1_bloc(bloc_inode_dest);
 
-    printf("Fichier '%s' add à '%s' dans le conteneur.\n", src, dest);
+    added = 1;
 
-    fin_add:
+    fin_add_data:
     // ON LIBERE LE VERROU D'ECRITURE
     inode_dest->flags &= ~(1 << 4);  // retire le verrou écriture
 
-    msync(fs.data, fs.size, MS_SYNC);
+    msync(fs->data, fs->size, MS_SYNC);
     if (data_src) munmap(data_src, taille_src);
     if (fd_src != -1) close(fd_src);
-    pignoufs_close_fs(&fs);
-
     free(bitmap_blocs);
+    return added;
+}
+
+void pignoufs_add(const char *fsname, const char *src, const char *dest) {
+
+    // VERIFICATION NOM FICHIER DEST
+    if (strncmp(dest, "//", 2) != 0) {
+        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
+        return;
+    }
+
+    int fd_src = -1;
+    pignoufs_fs fs;
+
+    fd_src = open(src, O_RDONLY);
+    if (fd_src == -1) {
+        perror("Erreur ouverture fichier source");
+        return;
+    }
+
+    // APPEL A NOTRE FONCTION D'OUVERTURE
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur\n");
+        if (fd_src != -1) close(fd_src);
+        return;
+    }
+
+    // CHERCHE UNE INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
+    pignoufs_inode_data *inode_dest = NULL;
+    pignoufs_bloc *bloc_inode_dest = NULL;
+    int inode_found_or_created = chercher_creer_inode_par_nom(&fs, dest, &inode_dest, &bloc_inode_dest);
+
+    if (inode_found_or_created == -1) {
+        fprintf(stderr, "Erreur : impossible de trouver ou créer votre fichier (problème inode)\n");
+        goto fin_add;
+    }
+
+    // Vérifier les droits sur le fichier dest (écriture, verrou, etc.)
+    //    - Si droits insuffisants ou verrou, sortir proprement
+    // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
+    if (!(inode_dest->flags & (1 << 2))) {
+        fprintf(stderr, "Erreur : impossible d'écrire dans le fichier (pas de droit d'écriture).\n");
+        goto fin_add;
+    }
+
+    // ON VERIFIE QUE LE BLOC N'EST PAS VERROUILLE EN LECTURE
+    if (inode_dest->flags & (1 << 3)) {
+        fprintf(stderr, "Erreur : fichier verrouillé en lecture.\n");
+        goto fin_add;
+    }
+    
+    // ON VERIFIE QUE LE BLOC N'EST PAS VERROUILLE EN ECRITURE
+    if (inode_dest->flags & (1 << 4)) {
+        fprintf(stderr, "Erreur : fichier verrouillé en écriture.\n");
+        goto fin_add;
+    }
+    
+
+    int added = pignoufs_add_data(&fs, fd_src, inode_dest, bloc_inode_dest, inode_found_or_created);
+    if (added) {
+        printf("Fichier '%s' add à '%s' dans le conteneur.\n", src, dest);
+    }
+
+    fin_add :
+    pignoufs_close_fs(&fs);
+}
+
+void pignoufs_addinput(const char *fsname, const char *dest) {
+    // VERIFICATION NOM FICHIER DEST
+    if (strncmp(dest, "//", 2) != 0) {
+        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
+        return;
+    }
+
+    int fd_src = -1;
+    pignoufs_fs fs;
+
+    // Création d'un fichier temporaire
+    char tmp_filename[] = "/tmp/pignoufs_tmp_XXXXXX";
+    fd_src = mkstemp(tmp_filename);
+    unlink(tmp_filename);
+    if (fd_src == -1) {
+        perror("Erreur création fichier temporaire");
+        return;
+    }
+
+    // Lecture depuis stdin jusqu'à EOF (Ctrl+D) et écriture dans le fichier temporaire
+    char buffer[4096];
+    ssize_t bytes_read;
+    while ((bytes_read = read(STDIN_FILENO, buffer, sizeof(buffer))) > 0) {
+        if (write(fd_src, buffer, bytes_read) != bytes_read) {
+            perror("Erreur écriture dans le fichier temporaire");
+            close(fd_src);
+            unlink(tmp_filename);
+            return;
+        }
+    }
+    if (bytes_read == -1) {
+        perror("Erreur lecture de l'entrée standard");
+        close(fd_src);
+        unlink(tmp_filename);
+        return;
+    }
+
+    // Revenir au début du fichier temporaire
+    if (lseek(fd_src, 0, SEEK_SET) == -1) {
+        perror("Erreur repositionnement dans le fichier temporaire");
+        close(fd_src);
+        unlink(tmp_filename);
+        return;
+    }
+
+    // Ouverture du système de fichiers
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur\n");
+        close(fd_src);
+        unlink(tmp_filename);
+        return;
+    }
+
+    // CHERCHE UNE INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
+    pignoufs_inode_data *inode_dest = NULL;
+    pignoufs_bloc *bloc_inode_dest = NULL;
+    int inode_found_or_created = chercher_creer_inode_par_nom(&fs, dest, &inode_dest, &bloc_inode_dest);
+
+    if (inode_found_or_created == -1) {
+        fprintf(stderr, "Erreur : impossible de trouver ou créer votre fichier (problème inode)\n");
+        goto fin_add;
+    }
+
+    // Vérification des droits
+    if (!(inode_dest->flags & (1 << 2))) {
+        fprintf(stderr, "Erreur : impossible d'écrire dans le fichier (pas de droit d'écriture).\n");
+        goto fin_add;
+    }
+
+    if (inode_dest->flags & (1 << 3)) {
+        fprintf(stderr, "Erreur : fichier verrouillé en lecture.\n");
+        goto fin_add;
+    }
+
+    if (inode_dest->flags & (1 << 4)) {
+        fprintf(stderr, "Erreur : fichier verrouillé en écriture.\n");
+        goto fin_add;
+    }
+
+    int added = pignoufs_add_data(&fs, fd_src, inode_dest, bloc_inode_dest, inode_found_or_created);
+    if (added) {
+        printf("Contenu de l'entrée standard ajouté à '%s' dans le conteneur.\n", dest);
+    }
+
+fin_add:
+    close(fd_src);
+    pignoufs_close_fs(&fs);
 }

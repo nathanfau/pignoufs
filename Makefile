@@ -54,4 +54,6 @@ exemple: $(TARGET)
 	@echo " "
 	./pignoufs add conteneur.fs test_add.txt //test_simple_copie
 	@echo " "
+	./pignoufs addinput conteneur.fs //test_simple_copie
+	@echo " "
 	@echo "\nPENSER A MAKE CLEAN (surtout avant de push) CAR LES FICHIER CREES POUR LE TEST SONT UN PEU LOURDS"
