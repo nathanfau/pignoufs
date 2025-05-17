@@ -1424,11 +1424,10 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     int nb_blocs_t7_actuel = (nb_blocs_t6_actuel > 1) ? 1 : 0;
     int nb_blocs_actuel = nb_blocs_data_actuel + nb_blocs_t6_actuel + nb_blocs_t7_actuel;
 
-    int nb_blocs_data_a_creer = ((taille_src - espace_libre_dernier_bloc) / DATA_SIZE > 0) ? 
-    ((taille_src - espace_libre_dernier_bloc) / DATA_SIZE) : 0;
 
     // On compte ce qu'il y aura dans la version finale
-    int nb_blocs_data_total = nb_blocs_data_actuel + nb_blocs_data_a_creer;
+    int nb_blocs_data_total = (taille_src + inode_dest->taille) / DATA_SIZE;
+    if ((taille_src + inode_dest->taille)%4096 != 0) {nb_blocs_data_total += 1;}
     int nb_blocs_t5_total = (nb_blocs_data_total <= 900) ? nb_blocs_data_total : 900;
     int restants_total = nb_blocs_data_total - nb_blocs_t5_total;
     int nb_blocs_t6_total = (restants_total > 0) ? (restants_total <= 1000 ? 1 : (restants_total + 999) / 1000) : 0;
@@ -1436,6 +1435,7 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     int nb_blocs_total = nb_blocs_data_total + nb_blocs_t6_total + nb_blocs_t7_total;
 
     // On en déduit ce qu'il faut créer
+    int nb_blocs_data_a_creer = nb_blocs_data_total - nb_blocs_data_actuel;
     int nb_blocs_t5_a_creer = nb_blocs_t5_total - nb_blocs_t5_actuel;
     // int nb_blocs_t6_a_creer = nb_blocs_t6_total - nb_blocs_t6_actuel;
     int nb_blocs_t7_a_creer = nb_blocs_t7_total - nb_blocs_t7_actuel;
@@ -1466,9 +1466,6 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     for (int i = 0; i < nb_blocs_bitmap; i++) {
         bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs->data + (1 + i) * BLOCK_SIZE);
     }
-
-    inode_dest->taille += taille_src;
-    inode_dest->modification = inode_dest->creation;
 
     pignoufs_bloc *dernier_bloc = NULL;
     int index_dernier_bloc = inode_dest->taille / DATA_SIZE;
@@ -1642,19 +1639,21 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
         
     }
 
+    added = 1;
+    inode_dest->taille += taille_src;
+    inode_dest->modification = inode_dest->creation;
+    superbloc->nb_f += inode_found_or_created;
+
     fin_add_data:
     // ON LIBERE LE VERROU D'ECRITURE
     inode_dest->flags &= ~(1 << 4);  // retire le verrou écriture*
 
-    superbloc->nb_f += inode_found_or_created;
 
     calculer_sha1_superbloc(superbloc); 
     for (int i=0; i<nb_blocs_bitmap; i++){
         calculer_sha1_bloc(bitmap_blocs[i]);
     }
     calculer_sha1_bloc(bloc_inode_dest);
-
-    added = 1;
 
     msync(fs->data, fs->size, MS_SYNC);
     if (data_src) munmap(data_src, taille_src);

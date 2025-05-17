@@ -9,7 +9,7 @@ OBJS = main.o $(TARGET).o sha1.o
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(CC) $(CCFLAGS) -o $@ $^
+	$(CC) $(CCFLAGS) -o $@ $^ -pthread
 
 %.o: %.c
 	$(CC) $(CCFLAGS) -c $<
