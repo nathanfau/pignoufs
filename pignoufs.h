@@ -70,6 +70,7 @@ int pignoufs_open_fs(pignoufs_fs *fs, const char *fsname);
 void pignoufs_close_fs(pignoufs_fs *fs);
 void liberer_bloc(pignoufs_bloc **bitmap_blocs, pignoufs_superbloc *superbloc, pignoufs_fs *fs, int bloc_a_liberer);
 int chercher_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve);
+int chercher_creer_inode_par_nom(pignoufs_fs *fs, const char *fsname, pignoufs_inode_data **inode_trouve, pignoufs_bloc **bloc_inode_trouve);
 uint32_t chercher_bloc_data(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int bloc_index);
 void ajouter_bloc_a_inode(pignoufs_fs *fs, pignoufs_inode_data *inode_dest, int index_libre);
 void afficher_superbloc(const char *fsname);
@@ -90,7 +91,9 @@ void pignoufs_chmod(const char *fsname, const char *target_file, const char *mod
 
 void pignoufs_cat(const char *fsname, const char *target_file);
 
+int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_dest, pignoufs_bloc *bloc_inode_dest, int inode_found_or_created);
 void pignoufs_add(const char *fsname, const char *src, const char *dest);
+void pignoufs_addinput(const char *nom_conteneur, const char *chemin_interne);
 
 void handle_sigint(int sig);
 int pignoufs_lock(const char *fsname, const char *target_file, const char mode, int bloquant, int pausant);

@@ -79,7 +79,11 @@ int main(int argc, char *argv[]) {
             target_file = argv[3];
         }
     
-        lancer_verification_sha1(fsname, target_file);
+    lancer_verification_sha1(fsname, target_file);
+    }
+    else if (strcmp(commande, "addinput") == 0 && argc >= 4) {
+        const char *dest = argv[3];
+        pignoufs_addinput(fsname, dest);
     }
     else {
         printf("Commande inconnue : %s\n", commande);
