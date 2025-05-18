@@ -941,14 +941,14 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
     pignoufs_inode_data *inode = NULL;
     pignoufs_bloc *bloc_inode = NULL;
 
-    // ON CHERCHE L'INODE CORRESPONDANT A NOTRE FICHIER
+    // On cherche l'inode correspondant au fichier qu'on traite
     if (chercher_inode_par_nom(&fs, target_file, &inode, &bloc_inode) != 0) {
         fprintf(stderr, "Erreur : fichier '%s' non trouvé.\n", target_file);
         pignoufs_close_fs(&fs);
         return;
     }
 
-    // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
+    // On vérifie qu'on a les droits en lecture du fichier
     if (!(inode->flags & (1 << 1))) {
         fprintf(stderr, "Erreur : fichier non lisible (pas de droit de lecture).\n");
         pignoufs_close_fs(&fs);
@@ -957,13 +957,13 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
 
     pignoufs_lock(fsname, target_file, 'r',1,0);
     
-    // ON VERIFIE QUE LE BLOC N'EST PAS VEROUILLE EN ECRITURE
+    // On vérifie que le fichier n'est pas verrouillé en écriture
     if (inode->flags & (1 << 4)) {
         fprintf(stderr, "Erreur : fichier verrouillé en écriture.\n");
         pignoufs_close_fs(&fs);
         return;
     }
-    // ON POSE UN VERROU DE LECTURE
+    // On met à jour le verrou de lecture
     inode->flags |= (1 << 3);  // verrou lecture
 
     // LECTURE DU COTNENU DES BLOCS
@@ -1405,7 +1405,7 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     void *data_src = NULL;
     int taille_src = 0;
 
-    // LE FICHIER EST EXTERNE, ON TROUVE NOS INFOS AVEC STAT ST    
+    // Le fichier est externe, on récupère ses infos avec stat    
     struct stat st;
     if (fstat(fd_src, &st) != 0) {
         perror("Erreur stat fichier source");
@@ -1443,8 +1443,6 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     verrou_global.l_len = BLOCK_SIZE;
     verrou_global.l_whence = SEEK_SET;
 
-    /* Etape 2 : Compléter le dernier bloc
-    */
     // nombre d'octets libres dans le dernier bloc déjà alloué de l'inode
     int espace_libre_dernier_bloc = (DATA_SIZE - (inode_dest->taille % DATA_SIZE)) % DATA_SIZE;
     int existe_bloc_incomplet = 0;
@@ -1589,7 +1587,6 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
 
     // On sait combien de blocs_t6 il y a actuellement, et combien il faut en créer
     // Le dernier bloc t6 est stocké dans bloc_indir_simple
-
     // BOUCLE BLOC INDIRECTION SIMPLE
 
     for (int i = nb_blocs_t6_actuel; i < nb_blocs_t6_total; i++) {
@@ -1735,8 +1732,7 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
 
     fin_add_data:
     // ON LIBERE LE VERROU D'ECRITURE
-    inode_dest->flags &= ~(1 << 4);  // retire le verrou écriture*
-
+    inode_dest->flags &= ~(1 << 4); 
 
     calculer_sha1_superbloc(superbloc); 
     for (int i=0; i<nb_blocs_bitmap; i++){
@@ -1784,8 +1780,6 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
         goto fin_add;
     }
 
-    // Vérifier les droits sur le fichier dest (écriture, verrou, etc.)
-    //    - Si droits insuffisants ou verrou, sortir proprement
     // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
     if (!(inode_dest->flags & (1 << 2))) {
         fprintf(stderr, "Erreur : impossible d'écrire dans le fichier (pas de droit d'écriture).\n");
@@ -1821,6 +1815,7 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
     pignoufs_close_fs(&fs);
 }
 
+// Lis l'entrée standard et crée ou écris à la suite d'un fichier au nom de dest dans le conteneur
 void pignoufs_addinput(const char *fsname, const char *dest) {
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(dest, "//", 2) != 0) {
@@ -1874,7 +1869,7 @@ void pignoufs_addinput(const char *fsname, const char *dest) {
         return;
     }
 
-    // CHERCHE UNE INODE LIBRE POUR MON NOUVEAU FICHIER + L'INITIALISE
+    // Cherche une l'inode correspondante, l'initialise si elle n'exsite pas
     pignoufs_inode_data *inode_dest = NULL;
     pignoufs_bloc *bloc_inode_dest = NULL;
     int inode_found_or_created = chercher_creer_inode_par_nom(&fs, dest, &inode_dest, &bloc_inode_dest);
