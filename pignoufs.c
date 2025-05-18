@@ -1815,6 +1815,8 @@ fin_add:
     pignoufs_close_fs(&fs);
 }
 
+// Lis l'entrée standard et crée ou écrase un fichier au nom de dest dans le conteneur
+// En pratique : crée un fichier temporaire à partir de l'input et appelle pignoufs_cp dessus
 void pignoufs_input(const char *fsname, const char *dest) {
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(dest, "//", 2) != 0) {
