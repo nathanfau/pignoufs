@@ -1852,6 +1852,71 @@ fin_add:
     pignoufs_close_fs(&fs);
 }
 
+// Lis l'entrée standard et crée ou écrase un fichier au nom de dest dans le conteneur
+// En pratique : crée un fichier temporaire à partir de l'input et appelle pignoufs_cp dessus
+void pignoufs_input(const char *fsname, const char *dest) {
+    // VERIFICATION NOM FICHIER DEST
+    if (strncmp(dest, "//", 2) != 0) {
+        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
+        return;
+    }
+
+    int fd_src = -1;
+    pignoufs_fs fs;
+
+    // Création d'un fichier temporaire
+    char tmp_filename[] = "/tmp/pignoufs_tmp_XXXXXX";
+    fd_src = mkstemp(tmp_filename);
+    if (fd_src == -1) {
+        perror("Erreur création fichier temporaire");
+        return;
+    }
+
+    // Lecture depuis stdin jusqu'à EOF (Ctrl+D) et écriture dans le fichier temporaire
+    char buffer[4096];
+    ssize_t bytes_read;
+    while ((bytes_read = read(STDIN_FILENO, buffer, sizeof(buffer))) > 0) {
+        if (write(fd_src, buffer, bytes_read) != bytes_read) {
+            perror("Erreur écriture dans le fichier temporaire");
+            close(fd_src);
+            unlink(tmp_filename);
+            return;
+        }
+    }
+    if (bytes_read == -1) {
+        perror("Erreur lecture de l'entrée standard");
+        close(fd_src);
+        unlink(tmp_filename);
+        return;
+    }
+
+    // Revenir au début du fichier temporaire
+    if (lseek(fd_src, 0, SEEK_SET) == -1) {
+        perror("Erreur repositionnement dans le fichier temporaire");
+        close(fd_src);
+        unlink(tmp_filename);
+        return;
+    }
+
+    // Ouverture du système de fichiers
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur\n");
+        close(fd_src);
+        unlink(tmp_filename);
+        return;
+    }
+
+
+    pignoufs_cp(fsname, tmp_filename, dest);
+    unlink(tmp_filename);
+
+    close(fd_src);
+    pignoufs_close_fs(&fs);
+}
+
+
+
+
 void lancer_verification_sha1(const char *fsname, const char *fichier) {
     pthread_t tid;
     sha1_check_args *args = malloc(sizeof(sha1_check_args));
