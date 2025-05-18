@@ -22,9 +22,6 @@ int main(int argc, char *argv[]) {
 
         // Crée le conteneur
         pignoufs_mkfs(fsname, nb_inodes, nb_blocs);
-
-        // Affiche le superbloc directement
-        afficher_superbloc(fsname);
     }
     else if (strcmp(commande, "ls") == 0) {
         int info_l = 0;

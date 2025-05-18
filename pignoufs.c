@@ -374,6 +374,8 @@ void pignoufs_ls(const char *fsname, int info_l) {
         perror("Erreur déverrouillage inodes");
     }
 
+    lancer_verification_sha1(fsname,NULL);
+
     pignoufs_close_fs(&fs);
 }
 
@@ -397,6 +399,11 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(dest, "//", 2) != 0) {
         fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
+        return;
+    }
+
+    if (strcmp(src, dest) == 0) {
+        fprintf(stderr, "Erreur : le fichier source et le fichier destination sont identiques.\n");
         return;
     }
 
@@ -736,6 +743,9 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
     if (interne){
         handle_sigint(0);
     }
+    if(interne){
+        lancer_verification_sha1(fsname, src);
+    }
     pignoufs_close_fs(&fs);
 
     free(bitmap_blocs);
@@ -776,6 +786,19 @@ void pignoufs_rm(const char *fsname, const char *target_file) {
     // ON CHERCHE L'INODE CORRESPONDANT A NOTRE FICHIER
     if (chercher_inode_par_nom(&fs, target_file, &inode, &bloc_inode) != 0) {
         fprintf(stderr, "Erreur : fichier '%s' non trouvé.\n", target_file);
+        pignoufs_close_fs(&fs);
+        return;
+    }
+
+    // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
+    if (!(inode->flags & (1 << 1))) {
+        fprintf(stderr, "Erreur : fichier non lisible (pas de droit de lecture).\n");
+        pignoufs_close_fs(&fs);
+        return;
+    }
+    // ON VERIFIE QU'ON A LES DROITS EN ECRITURE DU FICHIER
+    if (!(inode->flags & (1 << 2))) {
+        fprintf(stderr, "Erreur : fichier non modifiable (pas de droit d'écriture).\n");
         pignoufs_close_fs(&fs);
         return;
     }
@@ -867,6 +890,13 @@ void pignoufs_chmod(const char *fsname, const char *target_file, const char *mod
         return;
     }
 
+    // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
+    if (!(inode->flags & (1 << 1))) {
+        fprintf(stderr, "Erreur : fichier non lisible (pas de droit de lecture).\n");
+        pignoufs_close_fs(&fs);
+        return;
+    }
+
     pignoufs_lock(fsname, target_file, 'w', 1, 0);
 
     int bit_to_change = 1;
@@ -889,6 +919,7 @@ void pignoufs_chmod(const char *fsname, const char *target_file, const char *mod
     calculer_sha1_bloc(bloc_inode);
     msync(fs.data, fs.size, MS_SYNC);
     handle_sigint(0);
+    lancer_verification_sha1(fsname, target_file);
     pignoufs_close_fs(&fs);
 
     printf("Droits du fichier '%s' modifiés.\n", target_file);
@@ -917,14 +948,14 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
         return;
     }
 
-    pignoufs_lock(fsname, target_file, 'r',1,0);
-
     // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
     if (!(inode->flags & (1 << 1))) {
         fprintf(stderr, "Erreur : fichier non lisible (pas de droit de lecture).\n");
         pignoufs_close_fs(&fs);
         return;
     }
+
+    pignoufs_lock(fsname, target_file, 'r',1,0);
     
     // ON VERIFIE QUE LE BLOC N'EST PAS VEROUILLE EN ECRITURE
     if (inode->flags & (1 << 4)) {
@@ -1023,9 +1054,10 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
     calculer_sha1_bloc(bloc_inode);
     msync(fs.data, fs.size, MS_SYNC);
     handle_sigint(0);
+    lancer_verification_sha1(fsname, target_file);
     pignoufs_close_fs(&fs);
 
-    printf("Contenu du fichier '%s' affiché.\n", target_file);
+    printf("\nContenu du fichier '%s' affiché.\n", target_file);
 }
 
 // VARIABLE GLOBALE POUR STOCKER LE NOM DU FS A UTILISER DANS LE SIGNAL HANDLER
@@ -1136,7 +1168,7 @@ void handle_sigint(int sig) {
 }
 
 int pignoufs_lock(const char *fsname, const char *target_file, const char mode, int bloquant, int pausant) {
-    int reussite_si_non_bloquant;
+    int reussite_si_non_bloquant=-1;
 
     strncpy(fsname_global, fsname, sizeof(fsname_global) - 1);
     fsname_global[sizeof(fsname_global) - 1] = '\0';
@@ -1171,7 +1203,7 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
         fcntl(fs.fd, F_SETLKW, &fl);
     }
     else{
-        int reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);    
+        reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);    
     }
       
 
@@ -1183,7 +1215,7 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
             fcntl(fs.fd, F_SETLKW, &fl);
         }
         else{
-            int reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);       
+            reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);       
         }
     }
 
@@ -1202,7 +1234,7 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
                     fcntl(fs.fd, F_SETLKW, &fl);
                 }
                 else{
-                    int reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);    
+                    reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);    
                 }
             }
         } else if (indir_bloc->type == TYPE_INDIRECTION_DOUBLE) {
@@ -1214,7 +1246,7 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
                     fcntl(fs.fd, F_SETLKW, &fl);
                 }
                 else{
-                    int reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);      
+                    reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);      
                 }
 
                 pignoufs_bloc *b_t6 = (pignoufs_bloc *)((char *)fs.data + ptr7[k] * BLOCK_SIZE);
@@ -1226,7 +1258,7 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
                         fcntl(fs.fd, F_SETLKW, &fl);
                     }
                     else{
-                        int reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);   
+                        reussite_si_non_bloquant = fcntl(fs.fd, F_SETLK, &fl);   
                     }
                 }
             }
@@ -1240,7 +1272,7 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
     }
     pignoufs_close_fs(&fs);
     if(!bloquant){
-        if (reussite_si_non_bloquant == 1){
+        if (reussite_si_non_bloquant == -1){
             return -1;
         }
         else{
@@ -1281,14 +1313,18 @@ void *sha1_verification_routine(void *arg) {
             return NULL;
         }
 
+        // ON VERIFIE QU'ON A LES DROITS EN LECTURE DU FICHIER
+        if (!(inode->flags & (1 << 1))) {
+            fprintf(stderr, "Erreur : fichier non lisible (pas de droit de lecture).\n");
+            pignoufs_close_fs(&fs);
+            return NULL;
+        }
+
         pignoufs_lock(fsname, target_file, 'r', 1, 0);
 
         if (verifier_sha1_bloc(bloc_inode)){
             fprintf(stderr, "[SHA1] Erreur d'intégrité sur l'inode de '%s'.\n", inode->nom);
-        }else {
-            printf("[SHA1] OK : Inode de '%s'\n", inode->nom);
         }
-
         if (verifier_sha1_fichier(&fs, inode)){
             fprintf(stderr, "[SHA1] Erreur d'intégrité sur '%s'.\n", inode->nom);
         }else {
@@ -1334,15 +1370,11 @@ void *sha1_verification_routine(void *arg) {
             pignoufs_inode_data *inode = (pignoufs_inode_data *)(bloc->data);
             if ((inode->flags & 1) == 0) continue;
     
-            printf("inode actuelle:%s\n",inode->nom);
             reussite = pignoufs_lock(fsname, inode->nom, 'r', 0, 0);
-            printf("reussite:%d\n", reussite);
 
             if(reussite==0){
                 if (verifier_sha1_bloc(bloc)){
                     fprintf(stderr, "[SHA1] Erreur d'intégrité sur l'inode de '%s'.\n", inode->nom);
-                }else {
-                    printf("[SHA1] OK : Inode de '%s'\n", inode->nom);
                 }
 
                 if (verifier_sha1_fichier(&fs, inode)){
@@ -1435,7 +1467,6 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     int nb_blocs_total = nb_blocs_data_total + nb_blocs_t6_total + nb_blocs_t7_total;
 
     // On en déduit ce qu'il faut créer
-    int nb_blocs_data_a_creer = nb_blocs_data_total - nb_blocs_data_actuel;
     int nb_blocs_t5_a_creer = nb_blocs_t5_total - nb_blocs_t5_actuel;
     // int nb_blocs_t6_a_creer = nb_blocs_t6_total - nb_blocs_t6_actuel;
     int nb_blocs_t7_a_creer = nb_blocs_t7_total - nb_blocs_t7_actuel;
@@ -1663,7 +1694,6 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
 }
 
 void pignoufs_add(const char *fsname, const char *src, const char *dest) {
-
     // VERIFICATION NOM FICHIER DEST
     if (strncmp(dest, "//", 2) != 0) {
         fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
@@ -1716,14 +1746,21 @@ void pignoufs_add(const char *fsname, const char *src, const char *dest) {
         goto fin_add;
     }
 
+    pignoufs_lock(fsname, dest, 'w', 1, 0);
+
     int added = pignoufs_add_data(&fs, fd_src, inode_dest, bloc_inode_dest, inode_found_or_created);
     if (added) {
         printf("Fichier '%s' add à '%s' dans le conteneur.\n", src, dest);
     }
 
+    handle_sigint(0);
+
+    if (inode_found_or_created==0){
+        lancer_verification_sha1(fsname,dest);
+    }
+
     fin_add :
     pignoufs_close_fs(&fs);
-    
 }
 
 void pignoufs_addinput(const char *fsname, const char *dest) {
@@ -1832,10 +1869,10 @@ void lancer_verification_sha1(const char *fsname, const char *fichier) {
         return;
     }
 
-    // On attend que le thread se termine
     if (pthread_join(tid, NULL) != 0) {
         perror("Erreur pthread_join");
     }
 
     free(args);
+    return;
 }
