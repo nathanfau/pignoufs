@@ -91,6 +91,8 @@ void pignoufs_chmod(const char *fsname, const char *target_file, const char *mod
 
 void pignoufs_cat(const char *fsname, const char *target_file);
 
+void pignoufs_fsck(const char *fsname);
+
 int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_dest, pignoufs_bloc *bloc_inode_dest, int inode_found_or_created);
 void pignoufs_add(const char *fsname, const char *src, const char *dest);
 void pignoufs_addinput(const char *nom_conteneur, const char *chemin_interne);

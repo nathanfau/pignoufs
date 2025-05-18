@@ -64,20 +64,6 @@ int main(int argc, char *argv[]) {
         const char *dest = argv[4];
         pignoufs_add(fsname, src, dest);
     }
-    else if (strcmp(commande, "sha1") == 0) {
-        if (argc < 3) {
-            printf("Usage: %s sha1 <fichier_conteneur> [//nom_fichier]\n", argv[0]);
-            return 1;
-        }
-    
-        const char *target_file = NULL;
-    
-        if (argc >= 4) {
-            target_file = argv[3];
-        }
-    
-    lancer_verification_sha1(fsname, target_file);
-    }
     else if (strcmp(commande, "addinput") == 0 && argc >= 4) {
         const char *dest = argv[3];
         pignoufs_addinput(fsname, dest);
@@ -85,6 +71,9 @@ int main(int argc, char *argv[]) {
     else if (strcmp(commande, "input") == 0 && argc >= 4) {
         const char *dest = argv[3];
         pignoufs_input(fsname, dest);
+    }
+    else if (strcmp(commande, "fsck") == 0) {
+        pignoufs_fsck(fsname);
     }
     else {
         printf("Commande inconnue : %s\n", commande);

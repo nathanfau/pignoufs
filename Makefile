@@ -6,7 +6,7 @@ OBJS = main.o $(TARGET).o sha1.o
 
 .PHONY: all clean sha1 exemple
 
-all: $(TARGET)
+all: $(TARGET) corrupt
 
 $(TARGET): $(OBJS)
 	$(CC) $(CCFLAGS) -o $@ $^ -pthread
@@ -14,9 +14,12 @@ $(TARGET): $(OBJS)
 %.o: %.c
 	$(CC) $(CCFLAGS) -c $<
 
+corrupt: corrupt.c
+	$(CC) $(CCFLAGS) -o corrupt corrupt.c
+
 clean:
 	@echo "supprime tout ce qui n'est pas du code ou utile pour celui-ci (dont le conteneur)"
-	rm -rf *.o *.fs $(TARGET) test_sha1 fichier_indirection_*.bin
+	rm -rf *.o *.fs $(TARGET) test_sha1 fichier_indirection_*.bin corrupt
 
 sha1:
 	rm -rf test_sha1

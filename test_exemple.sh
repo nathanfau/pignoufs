@@ -57,6 +57,6 @@ echo "> echo \"Hello from stdin\" | $EXEC addinput \"$FS\" //test_simple_copie"
 echo "Hello from stdin" | $EXEC addinput "$FS" //test_simple_copie
 echo ""
 
-echo "> $EXEC sha1 \"$FS\""
-$EXEC sha1 "$FS"
+echo "> $EXEC fsck \"$FS\""
+$EXEC fsck "$FS"
 echo ""

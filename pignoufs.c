@@ -209,7 +209,7 @@ void pignoufs_mkfs(const char *fsname, int nb_inodes, int nb_blocs_a) {
     // CREATION SUPERBLOC
     pignoufs_superbloc superbloc;
     memset(&superbloc, 0, sizeof(superbloc));
-    strcpy(superbloc.magic, "pignoufs");
+    memcpy(superbloc.magic, "pignoufs", 8);
     superbloc.nb_i = nb_inodes;
     superbloc.nb_a = nb_blocs_a;
     superbloc.nb_b = nb_blocs_total;
@@ -1438,6 +1438,11 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
     // ON POSE UN VERROU D'ECRITURE
     inode_dest->flags |= (1 << 4);  // verrou ecriture
 
+    // CREATION DU VERROU
+    struct flock verrou_global = {0};
+    verrou_global.l_len = BLOCK_SIZE;
+    verrou_global.l_whence = SEEK_SET;
+
     /* Etape 2 : Compléter le dernier bloc
     */
     // nombre d'octets libres dans le dernier bloc déjà alloué de l'inode
@@ -1546,6 +1551,12 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
             fprintf(stderr, "Erreur : plus de blocs libres.\n");
             goto fin_add_data;
         }
+        verrou_global.l_start = current_index * BLOCK_SIZE;
+        verrou_global.l_type = F_WRLCK;
+        if (fcntl(fd_src, F_SETLKW, &verrou_global) == -1) {
+            perror("Erreur verrou ecriture bloc t5");
+            goto fin_add_data;
+        }
         // INITIALISE LE BLOC
         pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs->data + current_index * BLOCK_SIZE);
         memset(current_bloc, 0, sizeof(pignoufs_bloc));
@@ -1558,6 +1569,10 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
 
         inode_dest->blocs[nb_blocs_t5_actuel + i] = current_index;
         octets_ecrits += to_copy;
+
+        verrou_global.l_type = F_UNLCK;
+        verrou_global.l_start = current_index * BLOCK_SIZE;
+        fcntl(fd_src, F_SETLK, &verrou_global);
     }
 
     // On initialise le bloc d'indirection double si besoin
@@ -1598,6 +1613,12 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
                 fprintf(stderr, "Erreur : plus de blocs libres.\n");
                 goto fin_add_data;
             }
+            verrou_global.l_start = current_indir_index * BLOCK_SIZE;
+            verrou_global.l_type = F_WRLCK;
+            if (fcntl(fd_src, F_SETLKW, &verrou_global) == -1) {
+                perror("Erreur verrou ecriture bloc t6");
+                goto fin_add_data;
+            }
 
             pignoufs_bloc *current_bloc_indir = (pignoufs_bloc *)((char *)fs->data + current_indir_index * BLOCK_SIZE);
             memset(current_bloc_indir, 0, sizeof(pignoufs_bloc));
@@ -1616,6 +1637,13 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
                 goto fin_add_data;
             }
 
+            verrou_global.l_start = current_indir_index * BLOCK_SIZE;
+            verrou_global.l_type = F_WRLCK;
+            if (fcntl(fd_src, F_SETLKW, &verrou_global) == -1) {
+                perror("Erreur verrou ecriture bloc t6");
+                goto fin_add_data;
+            }
+
             // INITIALISE LE BLOC
             pignoufs_bloc *current_bloc = (pignoufs_bloc *)((char *)fs->data + current_index * BLOCK_SIZE);
             memset(current_bloc, 0, sizeof(pignoufs_bloc));
@@ -1629,11 +1657,20 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
             octets_ecrits += to_copy;
             restants_a_creer--;
             a6[j] = current_index;
+
+            verrou_global.l_type = F_UNLCK;
+            verrou_global.l_start = current_index * BLOCK_SIZE;
+            fcntl(fd_src, F_SETLK, &verrou_global);
         }
         
 
         // COPIE LE TABLEAU DES BLOCS D'INDIRECTION SIMPLE DANS LE BLOC INDIR D
         memcpy(current_bloc_indir->data, a6, sizeof(a6));
+
+        memcpy(current_bloc_indir->data, a6, sizeof(a6));
+        verrou_global.l_type = F_UNLCK;
+        verrou_global.l_start = current_indir_index * BLOCK_SIZE;
+        fcntl(fd_src, F_SETLK, &verrou_global);
 
         // S'IL Y A UN BLOC D'INDIR DOUBLE, ON SAUVEGARDE L'ADRESSE DANS CELUI CI
         if (nb_blocs_t7_total == 1 && current_indir_index != -1) {
@@ -1649,12 +1686,20 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
 
         // On récupère le bloc d'indirection double s'il existe déjà
         pignoufs_bloc *current_bloc = bloc_indir_double;
+        int bloc_t7_index =-1;
 
         // On le crée s'il n'existe pas encore
         if (current_bloc == NULL) {
-            int bloc_t7_index = trouver_bloc_libre(bitmap_blocs, superbloc);
+            bloc_t7_index = trouver_bloc_libre(bitmap_blocs, superbloc);
             if (bloc_t7_index == -1) {
                 fprintf(stderr, "Erreur : plus de blocs libres (indirection double).\n");
+                goto fin_add_data;
+            }
+
+            verrou_global.l_start = bloc_t7_index * BLOCK_SIZE;
+            verrou_global.l_type = F_WRLCK;
+            if (fcntl(fd_src, F_SETLKW, &verrou_global) == -1) {
+                perror("Erreur verrou ecriture bloc t7");
                 goto fin_add_data;
             }
 
@@ -1663,11 +1708,24 @@ int pignoufs_add_data(pignoufs_fs *fs, int fd_src, pignoufs_inode_data *inode_de
             memset(current_bloc, 0, sizeof(pignoufs_bloc));
             current_bloc->type = TYPE_INDIRECTION_DOUBLE;
         }
+        else{
+            bloc_t7_index = inode_dest->bloc_indir;
+
+            verrou_global.l_start = bloc_t7_index * BLOCK_SIZE;
+            verrou_global.l_type = F_WRLCK;
+            if (fcntl(fd_src, F_SETLKW, &verrou_global) == -1) {
+                perror("Erreur verrou ecriture bloc t7");
+                goto fin_add_data;
+            }
+        }
 
         // On le met à jour
         memcpy(current_bloc->data, a7, sizeof(a7));
         calculer_sha1_bloc(current_bloc);
-        
+
+        verrou_global.l_type = F_UNLCK;
+        verrou_global.l_start = bloc_t7_index * BLOCK_SIZE;
+        fcntl(fd_src, F_SETLK, &verrou_global);        
     }
 
     added = 1;
@@ -1914,10 +1972,8 @@ void pignoufs_input(const char *fsname, const char *dest) {
     pignoufs_close_fs(&fs);
 }
 
-
-
-
 void lancer_verification_sha1(const char *fsname, const char *fichier) {
+
     pthread_t tid;
     sha1_check_args *args = malloc(sizeof(sha1_check_args));
     if (!args) {
@@ -1940,4 +1996,103 @@ void lancer_verification_sha1(const char *fsname, const char *fichier) {
 
     free(args);
     return;
+}
+
+void pignoufs_fsck(const char *fsname) {
+    pignoufs_fs fs;
+    // APPEL A NOTRE FONCTION D4OUVERTURE
+    if (pignoufs_open_fs(&fs, fsname) != 0) {
+        fprintf(stderr, "Erreur ouverture conteneur\n");
+        return;
+    }
+
+    // ON RECUPERE LES INFOS DU SUPERBLOC
+    pignoufs_superbloc *superbloc = (pignoufs_superbloc *) fs.data;
+
+    // CALCUL DES INDEX (premier bitmap, premier inode etc) DE NOTRE FS
+    int nb_blocs_total = superbloc->nb_b;
+    int nb_blocs_inodes = superbloc->nb_i;
+    int nb_blocs_allouables = superbloc->nb_a;
+    int blocs_utilises = 1 + nb_blocs_inodes + nb_blocs_allouables;
+    int nb_blocs_bitmap = nb_blocs_total - blocs_utilises;
+
+    int premier_inode_bloc = 1 + nb_blocs_bitmap;
+    int premier_bloc_donnee = 1 + nb_blocs_bitmap + nb_blocs_inodes;
+
+    // ON PARCOURT LES INODES LIBRES
+    for (int i = 0; i < nb_blocs_inodes; i++) {
+        pignoufs_bloc *b = (pignoufs_bloc *)((char *)fs.data + (premier_inode_bloc + i) * BLOCK_SIZE);
+        if (b->type != TYPE_INODE) continue;
+
+        pignoufs_inode_data *d = (pignoufs_inode_data *)b->data;
+        if ((d->flags & 1)) continue;
+
+        int est_vide = 1;
+        for (int k = 0; k < DATA_SIZE; k++) {
+            if (b->data[k] != 0) {
+                est_vide = 0;
+                break;
+            }
+        }
+
+        if (!est_vide) {
+            fprintf(stderr, "Erreur : inode %d est libre mais contient des données non nulles.\n", i);
+        }
+    }
+
+    // ON RECUPERE LE (ou les) BITMAP
+    pignoufs_bloc **bitmap_blocs = malloc(nb_blocs_bitmap * sizeof(pignoufs_bloc *));
+    if (!bitmap_blocs) {
+        fprintf(stderr, "Erreur malloc bitmap_blocs\n");
+        pignoufs_close_fs(&fs);
+        return;
+    }
+    for (int i = 0; i < nb_blocs_bitmap; i++) {
+        bitmap_blocs[i] = (pignoufs_bloc *)((char *)fs.data + (1 + i) * BLOCK_SIZE);
+    }
+
+
+    for (int bloc_id = premier_bloc_donnee; bloc_id < superbloc->nb_a; bloc_id++) {
+        int byte_index = bloc_id / 8;
+        int bit_index = bloc_id % 8;
+
+        // Localise dans le bon bloc de bitmap
+        int bitmap_bloc_index = byte_index / BLOCK_SIZE;
+        int offset_dans_bloc = byte_index % BLOCK_SIZE;
+
+        uint8_t *bitmap_bytes = bitmap_blocs[bitmap_bloc_index]->data;
+        int est_libre = (bitmap_bytes[offset_dans_bloc] >> bit_index) & 1;
+
+        pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_id * BLOCK_SIZE);
+
+        if (est_libre) {
+            // Vérifie que tout le contenu est nul
+            int est_vide = 1;
+            for (int i = 0; i < DATA_SIZE; i++) {
+                if (bloc->data[i] != 0) {
+                    est_vide = 0;
+                    break;
+                }
+            }
+
+            if (!est_vide) {
+                fprintf(stderr, "Erreur : bloc %d est libre dans le bitmap mais contient des données.\n", bloc_id);
+            }
+        }
+    }
+    
+    // Vérification du magic number
+    if (memcmp(superbloc->magic, "pignoufs", 8) != 0) {
+        printf("magicnb: %s\n",superbloc->magic);
+        fprintf(stderr, "Erreur : magic number invalide.\n");
+        pignoufs_close_fs(&fs);
+        return;
+    }
+
+    // Appel SHA1
+    lancer_verification_sha1(fsname, NULL);
+
+    pignoufs_close_fs(&fs);
+
+    printf("FSCK terminé : système de fichiers %s vérifié.\n", fsname);
 }
