@@ -57,7 +57,7 @@ int main(int argc, char *argv[]) {
     }
     else if (strcmp(commande, "cat") == 0 && argc >= 4) {
         const char *target = argv[3];
-        pignoufs_cat(fsname, target);
+        pignoufs_cat(fsname, target, NULL);
     }
     else if (strcmp(commande, "add") == 0 && argc >= 5) {
         const char *src = argv[3];

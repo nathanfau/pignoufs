@@ -89,7 +89,7 @@ void pignoufs_rm(const char *fsname, const char *target_file);
 
 void pignoufs_chmod(const char *fsname, const char *target_file, const char *mode);
 
-void pignoufs_cat(const char *fsname, const char *target_file);
+void pignoufs_cat(const char *fsname, const char *target_file, FILE *out);
 
 void pignoufs_fsck(const char *fsname);
 
