@@ -36,7 +36,7 @@ int main(int argc, char *argv[]) {
     else if (strcmp(commande, "cp") == 0 && argc >= 5) {
         const char *src = argv[3];
         const char *dest = argv[4];
-        pignoufs_cp(fsname, src, dest);
+        pignoufs_cp(fsname, src, dest, 0);
     }
     else if (strcmp(commande, "df") == 0) {
         pignoufs_df(fsname);

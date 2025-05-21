@@ -19,7 +19,7 @@ corrupt: corrupt.c
 
 clean:
 	@echo "supprime tout ce qui n'est pas du code ou utile pour celui-ci (dont le conteneur)"
-	rm -rf *.o *.fs $(TARGET) test_sha1 fichier_indirection_*.bin corrupt
+	rm -rf *.o *.fs $(TARGET) test_sha1 corrupt soutenance
 
 sha1:
 	rm -rf test_sha1

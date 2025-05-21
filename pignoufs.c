@@ -301,7 +301,7 @@ void afficher_superbloc(const char *fsname) {
     pignoufs_superbloc *superbloc = (pignoufs_superbloc *)fs.data;
 
     printf("=== SUPERBLOC ===\n");
-    printf("Magic number : %s\n", superbloc->magic);
+    printf("Magic number : %.8s\n", superbloc->magic);
     printf("Nombre total de blocs : %d\n", superbloc->nb_b);
     printf("Nombre total d'inodes : %d\n", superbloc->nb_i);
     printf("Nombre de blocs allouables : %d\n", superbloc->nb_a);
@@ -395,7 +395,7 @@ void pignoufs_df(const char *fsname) {
 }
 
 // CP --  fait copie interne et externe et l'indirection
-void pignoufs_cp(const char *fsname, const char *src, const char *dest) {   
+void pignoufs_cp(const char *fsname, const char *src, const char *dest, int input) {   
     // VERIFICATION NOM FICHIER DEST
     if (strcmp(src, dest) == 0) {
         fprintf(stderr, "Erreur : le fichier source et le fichier destination sont identiques.\n");
@@ -758,7 +758,12 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
     free(bitmap_blocs);
 
     if (taille == octets_ecrits){
-        printf("Fichier '%s' copié sous le nom '%s' dans le conteneur.\n", src, dest);
+        if(input){
+            printf("\nEntrée standard copiée sous le nom '%s' dans le conteneur.\n",dest);
+        }
+        else{
+            printf("Fichier '%s' copié sous le nom '%s' dans le conteneur.\n", src, dest);
+        }
     }
     else {
         printf("Erreur dans la copie");
@@ -1292,14 +1297,14 @@ int pignoufs_lock(const char *fsname, const char *target_file, const char mode, 
     return 0;
 }
 
-void *sha1_verification_routine(void *arg) {
+void* sha1_verification_routine(void* arg) {
     sha1_check_args *args = (sha1_check_args *)arg;
     const char *fsname = args->fsname;
     const char *target_file = args->target_file;
 
     pignoufs_fs fs;
     if (pignoufs_open_fs(&fs, fsname) != 0) {
-        fprintf(stderr, "[SHA1] Erreur ouverture conteneur.\n");
+        fprintf(stderr, "\n[SHA1] Erreur ouverture conteneur.\n");
         return NULL;
     }
 
@@ -1333,12 +1338,12 @@ void *sha1_verification_routine(void *arg) {
         pignoufs_lock(fsname, target_file, 'r', 1, 0);
 
         if (verifier_sha1_bloc(bloc_inode)){
-            fprintf(stderr, "[SHA1] Erreur d'intégrité sur l'inode de '%s'.\n", inode->nom);
+            fprintf(stderr, "\n[SHA1] Erreur d'intégrité sur l'inode de '%s'.\n", inode->nom);
         }
         if (verifier_sha1_fichier(&fs, inode)){
-            fprintf(stderr, "[SHA1] Erreur d'intégrité sur '%s'.\n", inode->nom);
+            fprintf(stderr, "`[SHA1] Erreur d'intégrité sur '%s'.\n", inode->nom);
         }else {
-            printf("[SHA1] OK : %s\n", inode->nom);
+            printf("\n[SHA1] OK : %s\n", inode->nom);
         }
 
         handle_sigint(0);
@@ -1353,7 +1358,7 @@ void *sha1_verification_routine(void *arg) {
         fl.l_start = 0;
         fl.l_len = (1 + nb_blocs_bitmap) * BLOCK_SIZE;
         if (fcntl(fs.fd, F_SETLKW, &fl) == -1) {
-            perror("[SHA1] Erreur verrou lecture !\n");
+            perror("\n[SHA1] Erreur verrou lecture !\n");
             pignoufs_close_fs(&fs);
             return NULL;
         }
@@ -1970,7 +1975,7 @@ void pignoufs_input(const char *fsname, const char *dest) {
     }
 
 
-    pignoufs_cp(fsname, tmp_filename, dest);
+    pignoufs_cp(fsname, tmp_filename, dest, 1);
     unlink(tmp_filename);
 
     close(fd_src);

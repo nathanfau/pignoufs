@@ -83,7 +83,7 @@ void pignoufs_ls(const char *fsname, int info_l);
 
 void pignoufs_df(const char *fsname);
 
-void pignoufs_cp(const char *fsname, const char *src, const char *dest);
+void pignoufs_cp(const char *fsname, const char *src, const char *dest, int input);
 
 void pignoufs_rm(const char *fsname, const char *target_file);
 
