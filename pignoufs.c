@@ -397,11 +397,6 @@ void pignoufs_df(const char *fsname) {
 // CP --  fait copie interne et externe et l'indirection
 void pignoufs_cp(const char *fsname, const char *src, const char *dest) {   
     // VERIFICATION NOM FICHIER DEST
-    if (strncmp(dest, "//", 2) != 0) {
-        fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
-        return;
-    }
-
     if (strcmp(src, dest) == 0) {
         fprintf(stderr, "Erreur : le fichier source et le fichier destination sont identiques.\n");
         return;
@@ -423,6 +418,18 @@ void pignoufs_cp(const char *fsname, const char *src, const char *dest) {
             perror("Erreur ouverture fichier source");
             return;
         }
+    }
+
+    if (interne && strncmp(dest, "//", 2) != 0){
+        FILE *f = fopen(dest, "wb");
+        if (!f) {
+            perror("Erreur fopen");
+            return;
+        }
+        pignoufs_cat(fsname, src, f);
+        printf("Fichier interne '%s' copié en externe sous '%s'.\n", src, dest);
+        fclose(f);
+        return;
     }
 
     // APPEL A NOTRE FONCTION D4OUVERTURE
@@ -925,8 +932,11 @@ void pignoufs_chmod(const char *fsname, const char *target_file, const char *mod
     printf("Droits du fichier '%s' modifiés.\n", target_file);
 }
 
-void pignoufs_cat(const char *fsname, const char *target_file) {
+void pignoufs_cat(const char *fsname, const char *target_file, FILE *out) {
     // VERIFICATION NOM FICHIER DEST
+    if (out == NULL){
+        out = stdout;
+    }
     if (strncmp(target_file, "//", 2) != 0) {
         fprintf(stderr, "Erreur : le nom du fichier dest doit commencer par '//'.\n");
         return;
@@ -987,7 +997,7 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
         int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
 
         // On affiche les octets du bloc
-        fwrite(bloc->data, 1, nb_octets, stdout);
+        fwrite(bloc->data, 1, nb_octets, out);
 
         // On décrémente la taille restante
         taille_restante -= nb_octets;
@@ -1013,7 +1023,7 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
     
                 int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
     
-                fwrite(bloc->data, 1, nb_octets, stdout);
+                fwrite(bloc->data, 1, nb_octets, out);
     
                 taille_restante -= nb_octets;
             }
@@ -1040,7 +1050,7 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
     
                     pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_data_id * BLOCK_SIZE);
                     int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
-                    fwrite(bloc->data, 1, nb_octets, stdout);
+                    fwrite(bloc->data, 1, nb_octets, out);
                     taille_restante -= nb_octets;
                 }
             }
@@ -1056,8 +1066,9 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
     handle_sigint(0);
     lancer_verification_sha1(fsname, target_file);
     pignoufs_close_fs(&fs);
-
-    printf("\nContenu du fichier '%s' affiché.\n", target_file);
+    if (out == stdout){
+        printf("\nContenu du fichier '%s' affiché.\n", target_file);
+    }
 }
 
 // VARIABLE GLOBALE POUR STOCKER LE NOM DU FS A UTILISER DANS LE SIGNAL HANDLER
