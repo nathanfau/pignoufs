@@ -1005,21 +1005,20 @@ void pignoufs_cat(const char *fsname, const char *target_file) {
     
             for (int i = 0; i < 1000 && taille_restante > 0; i++) {
                 int bloc_id = blocs_data[i];
-    
-                if (bloc_id == -1) break;
-    
+                if (bloc_id == -1) break;  
+                  
                 // On accède au bloc de données pointé
-                pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_id * BLOCK_SIZE);
-    
-                int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;
-    
-                fwrite(bloc->data, 1, nb_octets, stdout);
-    
+                pignoufs_bloc *bloc = (pignoufs_bloc *)((char *)fs.data + bloc_id * BLOCK_SIZE);  
+                
+                // On écrit dans la sortie standard
+                int nb_octets = (taille_restante < DATA_SIZE) ? taille_restante : DATA_SIZE;    
+                fwrite(bloc->data, 1, nb_octets, stdout);   
                 taille_restante -= nb_octets;
             }
         }
     }
     
+    // On poursuit avec la même logique en parcourant le bloc d'idnirection 
     if (inode->bloc_indir != -1) {
         pignoufs_bloc *bloc_indir = (pignoufs_bloc *)((char *)fs.data + inode->bloc_indir * BLOCK_SIZE);
     

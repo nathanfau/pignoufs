@@ -53,8 +53,8 @@ echo "> $EXEC add \"$FS\" test_add.txt //test_simple_copie"
 $EXEC add "$FS" test_add.txt //test_simple_copie
 echo ""
 
-echo "> echo \"Hello from stdin\" | $EXEC addinput \"$FS\" //test_simple_copie"
-echo "Hello from stdin" | $EXEC addinput "$FS" //test_simple_copie
+echo "> echo \"Message ajouté via addinput\" | $EXEC addinput \"$FS\" //test_simple_copie"
+echo "Message ajouté via addinput" | $EXEC addinput "$FS" //test_simple_copie
 echo ""
 
 echo "> $EXEC fsck \"$FS\""
